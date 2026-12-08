@@ -83,14 +83,22 @@ class WhisperTranscritor:
 
 
 def baixar_video(url: str, destino: Path) -> Path:
-    """Baixa o melhor vídeo disponível usando yt-dlp, quando instalado e permitido."""
+    """Baixa vídeo com yt-dlp e habilita o solver JS EJS oficial do GitHub."""
     destino.mkdir(parents=True, exist_ok=True)
     executavel = shutil.which("yt-dlp")
     if not executavel:
         raise ErroEtapa3("yt-dlp não encontrado. Instale-o ou forneça um arquivo local.")
-    subprocess.run([
-        executavel, "-f", "best[height<=720]/best", "-o", str(destino / "%(id)s.%(ext)s"), url,
-    ], check=True)
+    try:
+        subprocess.run([
+            executavel, "--remote-components", "ejs:github",
+            "-f", "best[height<=720]/best",
+            "-o", str(destino / "%(id)s.%(ext)s"), url,
+        ], check=True)
+    except subprocess.CalledProcessError as erro:
+        raise ErroEtapa3(
+            "O yt-dlp não conseguiu baixar o vídeo. Atualize-o com `python -m pip install -U yt-dlp` "
+            "e confirme que o Deno está instalado e disponível no PATH."
+        ) from erro
     encontrados = [p for p in destino.iterdir() if p.is_file()]
     if not encontrados:
         raise ErroEtapa3("O vídeo foi solicitado, mas nenhum arquivo foi gravado.")
