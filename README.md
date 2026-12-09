@@ -1,141 +1,138 @@
-# Análise de sentimentos no YouTube
+# MDNE — Qual a Melhor IDE?
 
-Projeto de modelagem de dados não estruturados a partir de comentários públicos de vídeos do YouTube. A ingestão usa a YouTube Data API v3. O objetivo inicial é analisar o sentimento geral dos comentários de cada vídeo.
+Análise de dados não estruturados sobre IDEs a partir de comentários públicos e de áudio/vídeo do YouTube. O projeto reúne três etapas num painel Streamlit:
 
-## Estrutura
+| Etapa | Processamento | Painel |
+|---|---|---|
+| 1 | Limpeza, menções a IDEs e análise de sentimentos | Comparação de IDEs e comentários |
+| 2 | Análise linguística, sentimentos, embeddings e **clusterização por conteúdo após o sentimento** | Mapa semântico, clusters, exemplos e distribuição de sentimentos |
+| 3 | Extração de áudio, transcrição com timestamps, sentimento por segmento e amostragem visual | Áudio, transcrição, quadros e medidas visuais |
 
-- `dados/brutos/`: dados coletados sem alterações.
-- `dados/intermediarios/`: dados após etapas parciais de tratamento.
-- `dados/processados/`: dados prontos para análise e modelagem.
-- `dados/brutos/bronze.py`: coletor de comentários pela YouTube Data API v3.
-- `src/preprocessamento/`: limpeza de texto, identificação de idioma e tratamento de emojis.
-- `src/modelagem/sentimentos.py`: modelagem de sentimentos.
-- `src/analise/estatisticas.py`: análises estatísticas.
-- `diario_de_bordo/`: registros do andamento do projeto.
-- `relatorio/`: resultados e relatório final.
-- `notebooks/`: análises exploratórias em Jupyter e o notebook `estrutura_projeto.ipynb` com as etapas do projeto.
+Os pipelines gravam arquivos locais; o painel lê essas saídas. Abrir o painel não executa coleta nem transcrição. A busca semântica carrega o modelo de embeddings apenas quando consultada.
 
-O coletor está implementado. Os módulos de pré-processamento, modelagem e análise ainda são esboços. Os arquivos `__init__.py` permitem organizar os módulos como pacotes Python para importá-los a partir da raiz do projeto.
+## Ambiente e dependências
 
-O fluxo previsto é: vídeos selecionados → coleta de comentários → `dados/brutos/` → pré-processamento → `dados/processados/` → classificação de sentimentos → estatísticas e relatório. O código da coleta está em `dados/brutos/bronze.py`; os módulos das demais etapas estão em `src/`. As saídas da coleta ficam em `dados/brutos/youtube/`.
-
-## Configuração
-
-1. Após clonar o projeto, crie o ambiente virtual com `python -m venv .venv` e ative-o com `source .venv/bin/activate`. Se o ambiente já existir, basta ativá-lo.
-2. A coleta usa apenas a biblioteca padrão do Python e não exige instalação de pacotes. O `requirements.txt` contém dependências para as próximas etapas do projeto.
-3. No Google Cloud Console, ative a YouTube Data API v3 e crie uma chave de API restrita a esse serviço. Consulte o [guia oficial de credenciais](https://developers.google.com/youtube/registering_an_application).
-4. Preencha `YOUTUBE_API_KEY` no arquivo `.env` da raiz:
-
-   ```env
-   YOUTUBE_API_KEY=sua_chave_aqui
-   ```
-
-   O `.env` é ignorado pelo Git. O coletor lê apenas a variável `YOUTUBE_API_KEY`; você também pode defini-la no ambiente do processo. A chave é enviada em um cabeçalho HTTPS e não aparece nos arquivos de saída.
-
-## Executar a primeira coleta
-
-Na raiz do projeto, com o ambiente virtual ativo:
+Ambiente validado: **Python 3.11.18**, Streamlit 1.68.0 e PyTorch para CPU. Para preparar um ambiente Python 3.11:
 
 ```bash
-python dados/brutos/bronze.py
+python3.11 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+python -m pip install -r requirements-etapa2.txt -r requirements-etapa3.txt
+python -m pip install pytest
 ```
 
-O comando já usa os vídeos `qD3zyh7-hpw` e `40QyA5f3Qo0`, com **até 500 registros por vídeo, incluindo respostas**. Os comentários principais são consultados dos mais recentes para os mais antigos. Depois de cada principal, o coletor busca suas respostas até esgotá-las ou atingir o limite total. A ordem das respostas é a retornada pela API.
-
-Esse recorte não equivale aos 500 textos mais recentes de toda a conversa. Um tópico com muitas respostas pode ocupar boa parte da amostra. Registre essa escolha na metodologia da análise de sentimentos.
-
-Outros exemplos:
+`requirements-etapa2.txt` inclui `requirements.txt`, scikit-learn e as dependências de modelos de texto. `requirements-etapa3.txt` acrescenta Whisper, yt-dlp, ffmpeg-python e Pillow. **FFmpeg e ffprobe são executáveis do sistema**: instalar o pacote Python não os instala. Confira:
 
 ```bash
-# Coleta pequena para estudar o funcionamento.
+ffmpeg -version
+ffprobe -version
+```
+
+Para executar novamente o processamento linguístico das Etapas 1 e 2:
+
+```bash
+python -m spacy download pt_core_news_sm
+```
+
+Whisper, pysentimiento, Sentence Transformers e o classificador adicional precisam de pesos em cache ou de acesso à rede no primeiro uso. Para apenas explorar os resultados versionados, não é necessário baixar esses pesos. A reprodução byte a byte dos clusters foi verificada nas versões de bibliotecas registradas em [docs/VALIDACAO_ETAPA2.md](docs/VALIDACAO_ETAPA2.md); versões diferentes podem mudar os grupos.
+
+## Coleta e Etapa 1
+
+A coleta usa a biblioteca padrão e a YouTube Data API v3. Configure `YOUTUBE_API_KEY` no ambiente ou num arquivo `.env` ignorado pelo Git. Não publique a chave.
+
+```bash
 python dados/brutos/bronze.py --limite 20
-
-# Apenas comentários principais, de outro vídeo.
-python dados/brutos/bronze.py --videos "https://www.youtube.com/watch?v=qD3zyh7-hpw" --limite 100 --sem-respostas
+python etapa1.py
 ```
 
-`--limite 0` remove o limite local de registros e tenta obter todos os registros disponíveis pela API, respeitando o orçamento de requisições. `--ordem relevance` troca a ordem dos comentários principais para relevância. Essas opções alteram o recorte e o consumo de cota.
+O coletor aceita seleção de vídeos, limite de registros, inclusão de respostas e orçamento de requisições; consulte `python dados/brutos/bronze.py --help`. Cada execução grava JSON, CSV e manifesto em `dados/brutos/youtube/<execucao>/`. A consolidação utiliza a coleta mais recente com comentários de cada vídeo. Os dados de referência desta entrega estão em `dados/brutos/youtube/20261012T224559_338619Z/`.
 
-## Orçamento de requisições
+A Etapa 1 produz `dados/processados/comentarios_sentimento.csv` e `mencoes_ides.csv`. As análises descrevem a amostra coletada; não constituem um ranking representativo de todos os desenvolvedores.
 
-A cota padrão para os endpoints usados aqui é de 10.000 unidades diárias, compartilhadas pelo projeto. `videos.list`, `commentThreads.list` e `comments.list` custam 1 unidade por requisição. Consulte a [documentação de cotas](https://developers.google.com/youtube/v3/getting-started).
+## Etapa 2 — sentimentos e clusters
 
-O coletor aceita `--orcamento` de 1 a 10.000 unidades por execução. O padrão é 10.000, dividido igualmente entre os vídeos selecionados: com os dois vídeos deste projeto, o teto é de 5.000 requisições por vídeo. Os metadados e as novas tentativas também entram na conta. Ao atingir sua parcela, o coletor salva os registros obtidos com `encerramento=orcamento_atingido`.
-
-Para buscar o máximo disponível dentro dessas parcelas:
+O código de `etapa2.py` e `src/pipeline_etapa2.py` da feature de análise semântica já estava incorporado à main e foi reaproveitado. Para gerar novamente os resultados linguísticos, os sentimentos e os vetores:
 
 ```bash
-python dados/brutos/bronze.py --limite 0 --orcamento 10000
+python etapa2.py --embeddings
+# Opcional: inclui o segundo classificador para comparação.
+python etapa2.py --embeddings --transformer
 ```
 
-Esse é um teto, não uma meta de consumo: a coleta termina antes se não houver mais páginas. Um vídeo com mais respostas pode consumir mais requisições por registro do que outro; dividir a cota igualmente não garante a mesma quantidade de comentários por vídeo.
-
-O orçamento é local a cada execução e não consulta o saldo diário no Google Cloud. Se parte da cota já tiver sido usada no projeto, ajuste `--orcamento` ao saldo disponível. Ao receber `quotaExceeded` ou `dailyLimitExceeded`, o programa salva o resultado parcial e encerra a execução. Uma nova execução tem um novo contador local, mas usa a mesma cota diária do projeto.
-
-## Arquivos gerados
-
-Cada execução cria uma pasta própria, com o horário UTC no nome:
-
-```text
-dados/brutos/youtube/<execucao>/
-├── qD3zyh7-hpw.json
-├── qD3zyh7-hpw.csv
-├── 40QyA5f3Qo0.json
-├── 40QyA5f3Qo0.csv
-└── manifesto.json
-```
-
-O JSON reúne metadados do vídeo, informações da coleta e os comentários. O CSV contém uma linha por registro e as colunas `video_id`, `comentario_id`, `comentario_pai_id`, `tipo`, `texto`, `curtidas`, `publicado_em` e `atualizado_em`. O manifesto registra quais vídeos foram tentados, os arquivos gerados e o número de requisições. Falhas gerais de chave, rede ou cota podem encerrar a execução antes do segundo vídeo; isso fica registrado no manifesto.
-
-Os textos são preservados como entregues pela API em `plainText`, com acentos, emojis e quebras de linha. Ainda não há limpeza nem classificação de sentimentos. O JSON contém campos selecionados da API, não uma cópia integral de sua resposta. Nomes, fotos e canais dos autores dos comentários não são solicitados. As coletas ficam fora do Git.
-
-No JSON, `status` pode ser `concluido`, `parcial` ou `erro`. O campo `encerramento` distingue `api_esgotada`, `limite_atingido`, `orcamento_atingido` e `erro`. Atingir 500 registros ou o orçamento não significa ter obtido todos os comentários do vídeo. Vídeo indisponível ou comentários desativados são falhas explícitas, não coletas vazias bem-sucedidas.
-
-## Como o código funciona
-
-1. `carregar_chave()` lê a chave do `.env`, sem executar o arquivo ou carregar as outras credenciais.
-2. `extrair_id_video()` transforma a URL em um ID e rejeita endereços inválidos.
-3. `ClienteYouTube.consultar()` envia uma requisição GET e transforma a resposta JSON em um dicionário Python. Essa função também trata erros sem exibir a chave.
-4. `coletar_video()` consulta o título e os metadados do vídeo. Depois usa `commentThreads` para os principais e `comments` para as respostas. Cada endpoint retorna até 100 registros por página; `nextPageToken` permite pedir a página seguinte.
-5. `montar_registro()` seleciona os campos do comentário e identifica seu vínculo com o principal. Um conjunto de IDs evita duplicatas durante a coleta.
-6. `salvar_coleta()` escreve JSON e CSV. O `main()` divide o orçamento entre os vídeos, repete o processo e salva o manifesto com o consumo de cada coleta.
-
-Para conferir a paginação, os limites, os formatos e os erros com dados simulados, sem gastar cota:
+Para **reutilizar o CSV de sentimento e o NPZ já disponíveis**, sem baixar ou executar modelos, comece diretamente no agrupamento:
 
 ```bash
-python -m unittest discover -s tests -v
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+  python -m src.modelagem.clusterizacao --clusters 8 --seed 42
+python scripts/validar_clusterizacao.py
 ```
 
-Referências: [comentários principais e paginação](https://developers.google.com/youtube/v3/docs/commentThreads/list), [busca das respostas](https://developers.google.com/youtube/v3/docs/comments/list) e [campos de texto do comentário](https://developers.google.com/youtube/v3/docs/comments). O texto público em `textDisplay` pode diferir do original digitado pelo autor, conforme a documentação da API.
+O agrupamento usa somente embeddings de conteúdo normalizados, com K-means, dez inicializações e seed fixa. O sentimento acompanha a saída para descrever a distribuição de cada grupo. Os vetores são associados por `comentario_id`, independentemente da ordem das linhas; IDs vazios ou duplicados são rejeitados. Comentários sem vetor ou com vetor inválido mantêm `cluster_id` vazio e recebem `status_cluster` explícito. O CSV de entrada precisa conter os seis campos de sentimento, inclusive quando algumas linhas não foram classificadas.
 
-## Primeira coleta concluída
+Saídas: `comentarios_cluster.csv` contém `comentario_id`, `cluster_id`, `status_cluster`, os campos `sentimento`, `p_pos`, `p_neu`, `p_neg`, `score`, `metodo_sentimento` e as demais colunas da Etapa 2. `comentarios_cluster_exemplos.csv` contém até três exemplos próximos a cada centroide, com a distância registrada. As opções `--csv`, `--npz` e `--saida` permitem outras entradas e destinos.
 
-A coleta real de 2026-10-07 buscou o máximo disponível com `--limite 0 --orcamento 10000`. A API esgotou suas páginas antes de atingir os tetos de requisições.
+Resultado validado em toda a base: **1.958 comentários, oito grupos**, com tamanhos de 284, 179, 224, 288, 271, 157, 382 e 173 para IDs de cluster 0 a 7. Todos os IDs encontraram vetor válido. Foram reaproveitadas 1.942 classificações registradas como `pysentimiento` (996 neutras, 701 positivas e 245 negativas); os outros 16 comentários permanecem sem sentimento. A auditoria conferiu IDs, textos, vídeos e execuções contra as coletas, preservação dos campos de sentimento e reprodução dos dois CSVs por SHA-256.
 
-| Vídeo | Principais | Respostas | Total | Requisições |
-| --- | ---: | ---: | ---: | ---: |
-| `qD3zyh7-hpw` | 35 | 21 | 56 | 10 |
-| `40QyA5f3Qo0` | 115 | 22 | 137 | 17 |
+Metodologia, comandos, exemplos, distribuição por grupo e limites de proveniência: [docs/VALIDACAO_ETAPA2.md](docs/VALIDACAO_ETAPA2.md). Detalhes do processamento linguístico: [docs/ETAPA2.md](docs/ETAPA2.md).
 
-São 193 registros e 27 requisições no total. Os JSONs, CSVs e o manifesto estão em `dados/brutos/youtube/20261007T061129_708025Z/`. Os dois resultados têm `status=concluido` e `encerramento=api_esgotada`. Consulte também `diario_de_bordo/ingestao_youtube.md` para as decisões do recorte e a validação.
+## Etapa 3 — áudio e vídeo em CPU
 
-## Aplicação Streamlit
+Há uma amostra real de 20 segundos, recortada entre 20 e 40 segundos do MP4 de referência. Para processá-la integralmente em CPU:
 
-Inicie a aplicação unificada com:
+```bash
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+  python etapa3.py \
+  --arquivo-video dados/processados/etapa3/80dsWdiatrQ_amostra20s.mp4 \
+  --video-id amostra_local --nome-video 'Amostra 20s' \
+  --modelo base --device cpu
+```
+
+Para outra mídia, troque `--arquivo-video`. `--saida` altera a pasta de saída; o painel consulta a pasta padrão `dados/processados/etapa3/`. `--url-video URL` solicita download por yt-dlp; esse caminho depende de rede e da configuração do yt-dlp/runtime JavaScript e não foi validado com download novo nesta entrega.
+
+O pipeline extrai WAV PCM de 16 kHz, mono, 16 bits; o Whisper roda com CPU e `fp16=False`. O adaptador limita os segmentos à duração do áudio. Transcritores externos com timestamps negativos, invertidos, não finitos ou além da duração são rejeitados. Cada segmento recebe sentimento, probabilidades, score e método efetivamente usado. Uma falha no carregamento do pysentimiento é registrada no log e identifica `lexico_reserva` na saída; `--sem-modelo-sentimento` solicita essa alternativa explicitamente, sem equivalência à análise pelo modelo.
+
+A análise visual amostra até 12 quadros a cada cinco segundos, usando o fluxo de vídeo e omitindo com aviso instantes sem imagem. Registra timestamp solicitado, dimensões, médias RGB, brilho e SHA-256. Áudio puro tem estado `sem_video`; ausência de quadros tem estado `sem_quadros`. Reexecuções substituem os quadros gerados sem reaproveitar imagens de outra mídia.
+
+O teste real completo com **Whisper base em CPU e pysentimiento** produziu oito segmentos neutros e quatro quadros 640×360 em 0, 5, 10 e 15 segundos. O WAV mediu 20,015625 s. A revisão independente conferiu timestamps, formato de áudio, caminhos, hashes e cores. Esses tempos se referem à amostra, não ao início do vídeo original.
+
+| Saída em `dados/processados/etapa3/` | Conteúdo |
+|---|---|
+| `<id>.wav` | Áudio extraído |
+| `<id>_segmentos.csv` | Texto, início/fim e seis campos de sentimento |
+| `<id>_quadros.csv` | Timestamps, arquivos relativos e medidas visuais |
+| `<id>_quadros/quadro_####.png` | Imagens amostradas |
+| `<id>_manifesto.json` | Modelo/dispositivo, métodos, estado visual e caminhos relativos |
+
+Comandos de recorte, testes e observações: [docs/VALIDACAO_ETAPA3.md](docs/VALIDACAO_ETAPA3.md). Contratos e funcionamento: [docs/ETAPA3.md](docs/ETAPA3.md).
+
+## Abrir o painel
+
+Na raiz do projeto, com o ambiente ativado:
 
 ```bash
 streamlit run main.py
 ```
 
-`main.py` é o ponto de entrada e registra duas páginas no menu lateral: a Etapa 1, apresentada pelo dashboard `app.py` e aberta por padrão, e a Etapa 2, apresentada por `app_etapa2.py`. A navegação é controlada por `st.navigation`/`st.Page`; os dashboards mantêm seus layouts, estilos e funcionalidades independentes. A rota pública da Etapa 2 permanece `/Etapa_2`.
+Abra `http://localhost:8501`. A navegação lateral reúne as três etapas; as rotas são `/`, `/Etapa_2` e `/Etapa_3`. A Etapa 2 apresenta clusters, tamanhos, sentimentos por grupo e exemplos, associados por ID. A Etapa 3 prioriza resultados com manifesto atual e permite consultar áudio, timestamps, probabilidades e quadros mesmo quando não há fala. Arquivos ausentes, inválidos e filtros vazios apresentam orientação no painel.
 
-Os scripts `etapa1.py` e `etapa2.py` continuam sendo pipelines de processamento, não páginas da aplicação. Para executá-los individualmente:
+A identidade vinho/laranja e as cores de sentimento são compartilhadas. A navegação legada de `pages/` foi removida para evitar conflitos com `st.navigation`. Para implantação no Streamlit Community Cloud, use **Main file path: `main.py`**; alterar esse campo no serviço é uma configuração de implantação separada.
+
+## Testes e evidências
 
 ```bash
-python etapa1.py
-python etapa2.py
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+  NUMEXPR_NUM_THREADS=1 python -m pytest -q
 ```
 
-Na implantação do Streamlit Community Cloud, configure **Main file path** como `main.py`, mantendo o repositório e a branch desejados. A configuração no painel do Cloud precisa ser atualizada manualmente; uma alteração no repositório, sozinha, não muda esse campo. A dependência `sentence-transformers` está no `requirements.txt` porque a busca semântica do painel a utiliza; na primeira consulta, o modelo de embeddings é carregado pelo cache do Streamlit.
+A suíte não baixa modelos nem executa inferência real; testa Etapa 1, associação de IDs, esquema de sentimentos, vetores ausentes/inválidos, extração com FFmpeg em mídia sintética, timestamps, reexecução de quadros e seis cenários de interface. **58 testes e 21 subtestes passaram**. FFmpeg/ffprobe e as dependências de teste precisam estar instalados.
 
-O pipeline semântico é executado com `python etapa2.py`; use `--embeddings` para habilitar o mapa e a busca semântica e `--transformer` para incluir o classificador adicional. As dependências opcionais desses recursos estão em `requirements-etapa2.txt`. Consulte [docs/ETAPA2.md](docs/ETAPA2.md) para instalação, execução e interpretação, e [docs/VISUALIZACAO_ETAPA2.md](docs/VISUALIZACAO_ETAPA2.md) para os recursos do painel.
+A validação real de modelos é separada, usando o comando da amostra acima. O Streamlit também foi conferido no navegador em larguras de 1440 e 390 pixels, com entradas diretas e navegação entre as três etapas. Veja [docs/VALIDACAO_STREAMLIT.md](docs/VALIDACAO_STREAMLIT.md).
+
+## Limitações confirmadas
+
+- Os oito clusters são exploratórios, sem rotulação humana ou medição de qualidade semântica. Seus números podem mudar com dados, parâmetros ou bibliotecas. O NPZ registra IDs e modelo, mas não prova independentemente a geração de cada vetor a partir do texto associado.
+- Sentimento e transcrição são estimativas sem avaliação quantitativa por referência humana. O Whisper tiny produziu caracteres sem sentido no final da amostra; base melhorou esse caso, mas ainda apresentou possíveis erros. Erros de transcrição podem afetar o sentimento.
+- As medidas visuais descrevem aparência. Não há OCR, reconhecimento de objetos ou interpretação semântica das cenas; a amostragem limitada não garante cobertura integral do vídeo. Os timestamps são instantes solicitados ao FFmpeg, sujeitos à resolução dos quadros.
+- A validação CPU cobriu a amostra curta. Os arquivos antigos de `80dsWdiatrQ` com 109 segmentos e manifesto Windows foram preservados como legado, sem comprovação de modelo/método; o painel os identifica. O MP4 original foi mantido como fonte reproduzível da amostra.
