@@ -16,13 +16,8 @@ RAIZ = Path(__file__).resolve().parent
 PROC = RAIZ / "dados" / "processados"
 CSV = PROC / "comentarios_etapa2.csv"
 NPZ = PROC / "comentarios_etapa2_embeddings.npz"
-CORES = {
-    "positivo": "#FF5825",
-    "neutro": "#D8C8CC",
-    "negativo": "#E58A9A",
-    "indefinido": "#B9A6C8",
-    "sem classificação": "#9A858C",
-}
+from src.interface import CORES_SENTIMENTO
+CORES = CORES_SENTIMENTO
 CORES_GRAFICO = ["#FF5825", "#E58A9A", "#D8C8CC", "#B9A6C8"]
 FUNDO_PAINEL = "#310713"
 VINHO_BORDA = "#713244"
@@ -30,6 +25,8 @@ TEXTO_CLARO = "#F5E9E9"
 LARANJA = "#FF5825"
 
 st.set_page_config(page_title="Etapa 2 — análise semântica", layout="wide")
+from src.interface import aplicar_estilos
+aplicar_estilos()
 st.markdown(
     """
     <style>
@@ -147,7 +144,7 @@ st.markdown(
     [data-testid="stMetricLabel"] { color: var(--text-secondary) !important; }
     [data-testid="stMetricValue"] {
         color: var(--text-primary) !important;
-        font-family: Georgia, serif;
+        font-family: Arial, sans-serif;
         font-weight: 700;
     }
     [data-testid="stTabs"] [role="tab"] {
@@ -202,6 +199,12 @@ st.markdown(
     [data-testid="stAlert"] { border-radius: 12px; }
     ::selection { background: var(--orange); color: #FFFFFF; }
 
+    [data-testid="stMetricValue"] > div { font-family: Arial, sans-serif !important; }
+    [data-testid="stMain"] [data-testid="stCaptionContainer"],
+    [data-testid="stMain"] [data-testid="stCaptionContainer"] p,
+    [data-testid="stSidebar"] [data-testid="stCaptionContainer"],
+    [data-testid="stSidebar"] [data-testid="stCaptionContainer"] p { color: #d6c3c7 !important; }
+    [data-testid="stCaptionContainer"] code { color: #3e1020 !important; background: #ead8dc !important; }
     @media (max-width: 850px) {
         [data-testid="stMain"] > div { padding-top: 1rem; }
         .etapa2-hero { min-height: 0; padding: 1.4rem; }
@@ -265,25 +268,36 @@ assinatura = (CSV.stat().st_mtime_ns, NPZ.stat().st_mtime_ns if NPZ.exists() els
 
 @st.cache_data(show_spinner="Carregando resultados da Etapa 2...")
 def carregar_dados(assinatura):
-    dados = pd.read_csv(CSV, encoding="utf-8-sig")
+    dados = pd.read_csv(CSV, encoding="utf-8-sig", dtype={"comentario_id": str})
     if "comentario_id" not in dados or "texto" not in dados:
         raise ValueError("CSV precisa conter as colunas comentario_id e texto.")
     dados["comentario_id"] = dados["comentario_id"].fillna("").astype(str)
     dados["texto"] = dados["texto"].fillna("").astype(str)
     vetores, ids, modelo = None, None, None
+    erro_npz = None
     if NPZ.exists():
-        arquivo = np.load(NPZ, allow_pickle=False)
-        ids = arquivo["ids"].astype(str)
-        vetores = np.asarray(arquivo["embeddings"], dtype=np.float32)
-        modelo = str(arquivo["modelo"].item()) if "modelo" in arquivo.files else "Modelo não registrado"
-        if len(ids) != len(vetores):
-            raise ValueError("NPZ inválido: quantidade de IDs difere da quantidade de vetores.")
-    return dados, ids, vetores, modelo
+        try:
+            with np.load(NPZ, allow_pickle=False) as arquivo:
+                ids = arquivo["ids"].astype(str)
+                vetores = np.asarray(arquivo["embeddings"], dtype=np.float32)
+                modelo = str(arquivo["modelo"].item()) if "modelo" in arquivo.files else "Modelo não registrado"
+                if vetores.ndim != 2 or len(ids) != len(vetores) or len(set(ids)) != len(ids):
+                    raise ValueError("IDs ou dimensões dos embeddings inválidos")
+        except Exception as erro:
+            ids, vetores, modelo = None, None, None
+            erro_npz = str(erro)
+    return dados, ids, vetores, modelo, erro_npz
 
 try:
-    df, ids_npz, embeddings, nome_modelo = carregar_dados(assinatura)
+    df, ids_npz, embeddings, nome_modelo, erro_npz = carregar_dados(assinatura)
 except Exception as erro:
     st.error(f"Não foi possível carregar os dados: {erro}")
+    st.stop()
+
+if erro_npz:
+    st.warning(f"Embeddings indisponíveis: {erro_npz}. Confira o arquivo NPZ.")
+if df.empty:
+    st.info("Nenhum comentário disponível na Etapa 2.")
     st.stop()
 
 if "sentimento" not in df:
@@ -324,9 +338,10 @@ n2.metric("Com embedding", f"{len(df_emb):,}".replace(",", "."))
 n3.metric("Termos semânticos", "spaCy" if "termos_semanticos" in df else "Indisponível")
 n4.metric("Modelo de sentimento", "2 modelos" if "sentimento_transformer" in df else "Principal")
 
-aba_mapa, aba_conteudo, aba_comparacao, aba_busca, aba_metodo = st.tabs(
+aba_mapa, aba_clusters, aba_conteudo, aba_comparacao, aba_busca, aba_metodo = st.tabs(
     [
         ":material/hub: Mapa semântico",
+        ":material/group_work: Clusters",
         ":material/notes: Termos e entidades",
         ":material/compare_arrows: Comparar modelos",
         ":material/search: Busca semântica",
@@ -402,21 +417,23 @@ with aba_mapa:
             mapa["cor_mapa"] = mapa["sentimento_transformer"].fillna(mapa["sentimento"])
         else:
             mapa["cor_mapa"] = mapa["sentimento"]
-        if sentimentos_sel:
-            mapa = mapa[mapa["sentimento"].isin(sentimentos_sel)]
+        mapa = mapa[mapa["sentimento"].isin(sentimentos_sel)]
         if texto_filtro.strip():
             mapa = mapa[mapa["texto"].str.contains(texto_filtro.strip(), case=False, regex=False, na=False)]
         if len(mapa) > max_pontos:
             mapa = mapa.sample(max_pontos, random_state=17)
-        fig = px.scatter(mapa, x="PCA 1", y="PCA 2", color="cor_mapa", color_discrete_map=CORES,
-                         hover_data={"texto": True, "sentimento": True, "score": ":.3f",
-                                     "nome_video": True if "nome_video" in mapa else False,
-                                     "PCA 1": False, "PCA 2": False}, opacity=0.75,
-                         title="Projeção PCA dos embeddings, colorida por sentimento")
-        fig.update_traces(marker={"size": 8, "line": {"width": 0.6, "color": "#23040D"}})
-        tema_grafico(fig, altura=560)
-        st.plotly_chart(fig, width="stretch")
-        st.caption(f"Mostrando {len(mapa):,} pontos. A cor usa o sentimento Transformer quando disponível; o hover exibe também o sentimento principal.")
+        if mapa.empty:
+            st.info("Nenhum ponto corresponde aos filtros atuais.")
+        else:
+            fig = px.scatter(mapa, x="PCA 1", y="PCA 2", color="cor_mapa", color_discrete_map=CORES,
+                             hover_data={"texto": True, "sentimento": True, "score": ":.3f",
+                                         **({"nome_video": True} if "nome_video" in mapa else {}),
+                                         "PCA 1": False, "PCA 2": False}, opacity=0.75,
+                             title="Projeção PCA dos embeddings, colorida por sentimento")
+            fig.update_traces(marker={"size": 8, "line": {"width": 0.6, "color": "#23040D"}})
+            tema_grafico(fig, altura=560)
+            st.plotly_chart(fig, width="stretch")
+            st.caption(f"Mostrando {len(mapa):,} pontos. A cor usa o sentimento Transformer quando disponível; o hover exibe também o sentimento principal.")
 
 
 def ler_json(celula):
@@ -427,6 +444,54 @@ def ler_json(celula):
         return valor if isinstance(valor, list) else []
     except (ValueError, TypeError):
         return []
+
+
+with aba_clusters:
+    st.subheader("Clusters de comentários")
+    st.caption("Grupos exploratórios de embeddings; os números não representam temas fixos. Exemplos são próximos ao centroide.")
+    caminho_cluster = PROC / "comentarios_cluster.csv"
+    caminho_exemplos = PROC / "comentarios_cluster_exemplos.csv"
+    if not caminho_cluster.exists():
+        st.info("Arquivo de clusters ausente. Gere os resultados aprovados da Etapa 2.")
+    else:
+        try:
+            clusters = pd.read_csv(caminho_cluster, encoding="utf-8-sig", dtype={"comentario_id": str})
+            for tabela in (df, clusters):
+                if "comentario_id" not in tabela or tabela["comentario_id"].isna().any() or tabela["comentario_id"].astype(str).str.strip().eq("").any() or tabela["comentario_id"].duplicated().any():
+                    raise ValueError("IDs de comentários ausentes ou duplicados")
+            if not {"cluster_id", "status_cluster"}.issubset(clusters.columns):
+                raise ValueError("Arquivo de clusters sem campos necessários")
+            associados = filtrado.merge(clusters[["comentario_id", "cluster_id", "status_cluster"]], on="comentario_id", how="left", validate="one_to_one", indicator=True)
+            if (associados["_merge"] != "both").any():
+                st.warning("Há comentários filtrados sem correspondência no arquivo de clusters.")
+            sem = associados[associados["cluster_id"].isna()]
+            st.metric("Sem cluster / vetor", len(sem))
+            if not sem.empty:
+                st.dataframe(sem[["comentario_id", "texto", "status_cluster"]], hide_index=True, width="stretch")
+            agrupados = associados.dropna(subset=["cluster_id"]).copy()
+            if agrupados.empty:
+                st.info("Nenhum cluster disponível para os filtros atuais.")
+            else:
+                tamanhos = agrupados.groupby("cluster_id").size().rename("Comentários").reset_index()
+                st.markdown("**Tamanho dos grupos**")
+                st.dataframe(tamanhos, hide_index=True, width="stretch")
+                distribuicao = agrupados.assign(sentimento=agrupados["sentimento"].fillna("sem classificação").replace("", "sem classificação"))
+                st.markdown("**Sentimento por grupo**")
+                st.dataframe(pd.crosstab(distribuicao["cluster_id"], distribuicao["sentimento"]), width="stretch")
+                if not caminho_exemplos.exists():
+                    st.info("Arquivo de exemplos de clusters ausente.")
+                else:
+                    exemplos = pd.read_csv(caminho_exemplos, encoding="utf-8-sig", dtype={"comentario_id": str})
+                    if not {"comentario_id", "distancia_centroide"}.issubset(exemplos.columns) or exemplos["comentario_id"].isna().any() or exemplos["comentario_id"].duplicated().any():
+                        raise ValueError("Exemplos inválidos ou IDs duplicados")
+                    exemplos = exemplos[["comentario_id", "distancia_centroide"]].merge(agrupados, on="comentario_id", how="inner", validate="one_to_one")
+                    st.markdown("**Exemplos próximos aos centroides**")
+                    if exemplos.empty:
+                        st.info("Nenhum exemplo corresponde aos filtros atuais.")
+                    else:
+                        st.dataframe(exemplos[["cluster_id", "texto", "sentimento", "distancia_centroide"]], hide_index=True, width="stretch")
+        except Exception as erro:
+            st.error(f"Não foi possível exibir os clusters: {erro}. Confira os arquivos de clusters e seus IDs.")
 
 with aba_conteudo:
     st.subheader("Termos e entidades extraídos pelo spaCy")
@@ -553,6 +618,6 @@ with aba_metodo:
     - Lemas e entidades são extrações automáticas do spaCy e podem conter erros, especialmente com gírias, nomes de IDEs e frases curtas.
     - A matriz compara dois classificadores. A diagonal mostra quantas previsões coincidem, mas não permite concluir acurácia sem rótulos humanos.
     - A busca semântica ranqueia comentários pela similaridade cosseno com a frase digitada.
-    - A implementação atual não executa clustering/rotulagem automática de tópicos. A visualização de agrupamentos seria uma extensão futura.
+    - Os clusters agrupam embeddings; seus números não são rótulos de temas nem permanecem necessariamente estáveis entre execuções.
     """)
     st.caption("Os dados usados são os arquivos locais de `dados/processados/`; nenhuma nova coleta é feita pelo painel.")
