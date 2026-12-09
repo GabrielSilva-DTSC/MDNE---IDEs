@@ -11,3 +11,7 @@ __pycache__/
 
 # Resultados das coletas; mantém o código e a estrutura de pastas versionáveis.
 
+# Ambiente auxiliar local para provisionar Python compatível.
+.bootstrap/
+# Arquivos temporários de edição do Microsoft Office.
+~$*

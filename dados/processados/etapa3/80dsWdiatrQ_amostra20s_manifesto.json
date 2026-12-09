@@ -1,0 +1,21 @@
+{
+  "video_id": "80dsWdiatrQ_amostra20s",
+  "nome_video": "Amostra 20s",
+  "arquivo_audio": "80dsWdiatrQ_amostra20s.wav",
+  "arquivo_segmentos": "80dsWdiatrQ_amostra20s_segmentos.csv",
+  "segmentos": 8,
+  "idioma": "pt",
+  "transcricao": {
+    "modelo": "base",
+    "device": "cpu"
+  },
+  "metodos_sentimento": [
+    "pysentimiento"
+  ],
+  "visual": {
+    "estado": "analisado",
+    "arquivo_quadros": "80dsWdiatrQ_amostra20s_quadros.csv",
+    "metodo": "quadros a cada 5s, máximo 12; médias RGB e brilho ponderado",
+    "limitacoes": "Timestamps solicitados ao ffmpeg; sem OCR ou reconhecimento semântico."
+  }
+}
