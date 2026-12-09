@@ -99,7 +99,10 @@ def descrever_coleta(df: pd.DataFrame, base: Path = BRUTOS) -> str:
                 raise ValueError("execução inválida")
             pasta = base / execucao
             manifesto = json.loads((pasta / "manifesto.json").read_text(encoding="utf-8"))
-            inicio = datetime.fromisoformat(manifesto["iniciada_em"].replace("Z", "+00:00"))
+            inicio_bruto = manifesto.get("iniciada_em")
+            if not isinstance(inicio_bruto, str) or not inicio_bruto.strip():
+                raise ValueError("data ausente ou não textual")
+            inicio = datetime.fromisoformat(inicio_bruto.replace("Z", "+00:00"))
             if inicio.tzinfo is None:
                 raise ValueError("data sem fuso")
             data = inicio.astimezone(timezone.utc).strftime("%d/%m/%Y")

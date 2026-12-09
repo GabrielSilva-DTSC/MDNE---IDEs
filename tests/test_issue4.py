@@ -141,3 +141,29 @@ def test_painel_denominadores_e_destaque(tmp_path):
     assert tabela.loc['Vim/Neovim', '% positivo médio por vídeo'] == pytest.approx(23.87, abs=.01)
     assert 'vídeos nos quais a IDE aparece' in textos
     assert 'sobrepõem' not in textos and 'Wilson' not in textos and 'bootstrap' not in textos
+
+@pytest.mark.parametrize('valor', [None, 123, 'invalida', '2026-10-12'])
+def test_data_incompleta_nao_inventa_cobertura(tmp_path, valor):
+    pasta = tmp_path / 'execucao'
+    escrever_execucao(pasta, 'Uso VS Code')
+    arquivo = pasta / 'manifesto.json'
+    dados = json.loads(arquivo.read_text())
+    dados['iniciada_em'] = valor
+    arquivo.write_text(json.dumps(dados))
+    fonte = pd.DataFrame({'execucao': ['execucao'], 'video_id': ['abcdefghijk']})
+    assert 'não verificadas' in comum.descrever_coleta(fonte, tmp_path)
+
+
+@pytest.mark.parametrize('com_mencoes', [True, False])
+def test_painel_data_nula_com_e_sem_mencoes(tmp_path, com_mencoes):
+    proc = tmp_path / 'dados/processados'
+    proc.mkdir(parents=True)
+    comentarios = pd.read_csv(ROOT / 'dados/processados/comentarios_sentimento.csv')
+    mencoes = pd.read_csv(ROOT / 'dados/processados/mencoes_ides.csv')
+    comentarios.to_csv(proc / 'comentarios_sentimento.csv', index=False)
+    (mencoes if com_mencoes else mencoes.iloc[:0]).to_csv(proc / 'mencoes_ides.csv', index=False)
+    pasta = tmp_path / 'dados/brutos/youtube' / comentarios['execucao'].iloc[0]
+    pasta.mkdir(parents=True)
+    (pasta / 'manifesto.json').write_text(json.dumps({'iniciada_em': None, 'resultados': []}))
+    app = abrir_app(tmp_path)
+    assert any('não verificadas' in c.value for c in app.caption)

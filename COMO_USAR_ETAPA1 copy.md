@@ -5,7 +5,8 @@ Comandos para Windows (PowerShell), na raiz do projeto, com o `.venv` ativo. No 
 ```powershell
 python -m pip install -r requirements.txt
 python -m spacy download pt_core_news_sm
-python -m unittest discover -s tests -v          # 32 testes, sem rede
+python -m pip install pytest
+python -m pytest -q                            # regressões sem rede
 ```
 
 ## 2. Chave da API
@@ -33,8 +34,8 @@ python etapa1.py
 
 Saídas:
 - `dados/intermediarios/comentarios_limpos.csv`, `dados/processados/comentarios_sentimento.csv` e **`dados/processados/mencoes_ides.csv`** (uma linha por comentário × IDE, com o trecho analisado e o sentimento)
-- `relatorio/tabelas/`: **`resumo_por_ide`** (ranking de citações, sentimento, saldo, ICs), **`termos_por_ide`**, **`exemplos_por_ide`**, `resumo_geral`, `resumo_por_video`, `resumo_por_tipo`, termos, emojis e entidades
-- `relatorio/assets/`: **`ides_mais_citadas`**, **`sentimento_por_ide`**, **`intervalos_positivos_ide`**, sentimento por vídeo, distribuição do score, termos, entidades e nuvem de palavras
+- `relatorio/tabelas/`: **`resumo_por_ide`** (contagens, proporções descritivas, saldo e número de vídeos), **`termos_por_ide`**, **`exemplos_por_ide`**, `resumo_geral`, `resumo_por_video`, `resumo_por_tipo`, termos, emojis e entidades
+- `relatorio/assets/`: **`ides_mais_citadas`**, **`sentimento_por_ide`**, sentimento por vídeo, distribuição do score, termos, entidades e nuvem de palavras
 - `--min-mencoes N` (padrão 10): mínimo de comentários por IDE para entrar nos gráficos de sentimento.
 
 ### Como a análise por IDE funciona
@@ -49,10 +50,7 @@ Abra `notebooks/visualizacao.ipynb`, escolha o kernel do `.venv`, clique em **Cl
 ```powershell
 python etapa1.py --entrada tests/fixtures/execucao_exemplo --sem-modelo
 ```
-Usa comentários **inventados** (vídeos `SIMULADO...`) e o léxico de reserva; serve só para conferir que o código roda. Depois, apague os arquivos gerados antes de rodar com dados reais:
-```powershell
-Remove-Item relatorio\assets\*.png, relatorio\tabelas\*.csv, dados\processados\*.csv, dados\intermediarios\*.csv
-```
+Usa comentários **inventados** (vídeos `SIMULADO...`) e o léxico de reserva; serve só para conferir que o código roda. Faça esse teste numa cópia descartável do projeto. A reexecução substitui as saídas; quando não há menções, o CSV mantém os cabeçalhos e as tabelas/figuras IDE anteriores são invalidadas. Arquivos alheios aos nomes de saída conhecidos são preservados.
 
 ## Problemas comuns
 | Erro | O que fazer |
@@ -64,3 +62,5 @@ Remove-Item relatorio\assets\*.png, relatorio\tabelas\*.csv, dados\processados\*
 | Erro 403 ou de chave | Conferir o `.env` e se a YouTube Data API v3 está ativada |
 | `quotaExceeded` | A cota do dia acabou; renova à meia-noite no horário do Pacífico |
 | Aviso "link ... aparece em 2 linhas" | Corrigir o link errado em `dados/brutos/videos.csv` e coletar de novo |
+
+A apresentação é descritiva dos comentários coletados, sem regra de diferença por sobreposição de intervalos. O arquivo legado `intervalos_positivos_ide.png` não é mais gerado. A coleta de referência de 12/10/2026 UTC percorreu os 21 vídeos selecionados com ordem `time`, limite local zero e `api_esgotada` nos JSONs de cada vídeo; isso não garante cobertura de outros vídeos ou usuários.
