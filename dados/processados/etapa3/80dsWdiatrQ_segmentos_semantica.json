@@ -1,0 +1,16 @@
+{
+  "origem_csv": "80dsWdiatrQ_segmentos.csv",
+  "origem_sha256": "fffedad841cef152e7a3987287c664fbc88609db22dedb9eb70729e45b95cf55",
+  "arquivo_embeddings": "80dsWdiatrQ_segmentos_embeddings.npz",
+  "arquivo_clusters": "80dsWdiatrQ_segmentos_clusters.csv",
+  "metodo": "K-means em embeddings de texto L2 normalizados; PCA 2D",
+  "modelo_embedding": "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
+  "seed": 42,
+  "clusters": 4,
+  "quantidade_segmentos": 109,
+  "status": "ok",
+  "distribuicao_status": {
+    "agrupado": 109
+  },
+  "limitacoes": "Transcrição automática; agrupamento exploratório sem validação humana, não é áudio acústico."
+}

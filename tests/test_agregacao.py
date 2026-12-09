@@ -105,15 +105,12 @@ class TestEstatisticasPorGrupo(unittest.TestCase):
         self.assertEqual(a, b)
         self.assertLess(a[0], a[1])
 
-    def test_comparacao_detecta_diferenca(self):
+    def test_comparacao_descritiva(self):
         c = est.comparar_grupos(self.df, "grupo", "Geral", "Java")
         pos = c[c["sentimento"] == "positivo"].iloc[0]
-        self.assertFalse(pos["sobrepoe_ic_comentarios"])                   # 50% x 20%: bem diferentes
-
-    def test_sobrepoe(self):
-        self.assertTrue(est.sobrepoe(10, 20, 15, 30))
-        self.assertFalse(est.sobrepoe(10, 20, 21, 30))
-        self.assertIsNone(est.sobrepoe(float("nan"), 1, 0, 1))
+        self.assertEqual((pos["contagem_a"], pos["contagem_b"]), (60, 20))
+        self.assertEqual((pos["pct_a"], pos["pct_b"], pos["delta_pp"]), (50, 20, 30))
+        self.assertFalse(any("sobrepoe" in col or col.startswith("ic_") for col in c.columns))
 
 
 if __name__ == "__main__":

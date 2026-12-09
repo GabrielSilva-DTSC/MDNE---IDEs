@@ -18,7 +18,7 @@ def resumo_por_ide(mencoes: pd.DataFrame, min_mencoes: int = MIN_MENCOES_PADRAO,
     pct_isoladas = % das menções cujo trecho cita só essa IDE (o resto é comparação/lista).
     amostra_suficiente = tem ao menos `min_mencoes` menções (só essas entram nos gráficos de sentimento).
     """
-    base = est.resumo_por_dimensao(mencoes, "ide", incluir_total=False, n_boot=n_boot)
+    base = est.resumo_por_dimensao(mencoes, "ide", incluir_total=False, n_boot=n_boot, calcular_intervalos=False)
     extra = mencoes.groupby("ide").agg(
         curtidas_total=("curtidas", "sum"),
         pct_isoladas=("isolada", lambda s: 100 * s.mean()))

@@ -3,6 +3,7 @@ import difflib
 import json
 import logging
 import re
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
@@ -81,6 +82,56 @@ def _como_dataframe(linhas: list, origem: Path) -> pd.DataFrame:
     df["texto"] = df["texto"].fillna("").astype(str)
     df["curtidas"] = pd.to_numeric(df["curtidas"], errors="coerce").fillna(0).astype(int)
     return df
+
+
+def descrever_coleta(df: pd.DataFrame, base: Path = BRUTOS) -> str:
+    """Descreve apenas execuções e vídeos identificáveis no CSV de comentários."""
+    limite_texto = ("A cobertura, quando registrada, refere-se à API na data da coleta; não representa toda a população "
+                    "nem outros vídeos ou usuários.")
+    if df.empty or not {"execucao", "video_id"}.issubset(df.columns) or df[["execucao", "video_id"]].isna().any().any():
+        return "Fonte e cobertura da coleta não verificadas. " + limite_texto
+    pares = df[["execucao", "video_id"]].drop_duplicates()
+    detalhes = []
+    try:
+        for execucao, parte in pares.groupby("execucao"):
+            execucao = str(execucao)
+            if Path(execucao).name != execucao or execucao in (".", ".."):
+                raise ValueError("execução inválida")
+            pasta = base / execucao
+            manifesto = json.loads((pasta / "manifesto.json").read_text(encoding="utf-8"))
+            inicio_bruto = manifesto.get("iniciada_em")
+            if not isinstance(inicio_bruto, str) or not inicio_bruto.strip():
+                raise ValueError("data ausente ou não textual")
+            inicio = datetime.fromisoformat(inicio_bruto.replace("Z", "+00:00"))
+            if inicio.tzinfo is None:
+                raise ValueError("data sem fuso")
+            data = inicio.astimezone(timezone.utc).strftime("%d/%m/%Y")
+            resultados = {str(r["video_id"]): r for r in manifesto["resultados"]}
+            ids = set(parte["video_id"].astype(str))
+            descricoes = []
+            for video_id in sorted(ids):
+                if not RE_ID.fullmatch(video_id) or video_id not in resultados:
+                    raise ValueError("vídeo ausente do manifesto")
+                dados = json.loads((pasta / f"{video_id}.json").read_text(encoding="utf-8"))
+                if str(dados["video"]["id"]) != video_id:
+                    raise ValueError("ID inconsistente")
+                coleta = dados["coleta"]
+                ordem, limite, encerramento = (coleta[k] for k in ("ordem", "limite", "encerramento"))
+                if any(v is None for v in (ordem, limite, encerramento)):
+                    raise ValueError("metadados incompletos")
+                status = (resultados[video_id].get("status"), coleta.get("status"))
+                descricoes.append((str(ordem), str(limite), str(encerramento), status))
+            if len(set(descricoes)) == 1:
+                ordem, limite, encerramento, status = descricoes[0]
+                cobertura = ("paginação esgotada pela API" if encerramento == "api_esgotada" and status == ("concluido", "concluido")
+                             else "coleta limitada ou incompleta")
+                detalhe = f"ordem={ordem}, limite={limite}, encerramento={encerramento} ({cobertura})"
+            else:
+                detalhe = "parâmetros ou encerramentos variam entre vídeos; cobertura parcial ou não uniforme"
+            detalhes.append(f"{len(ids)} vídeo(s) com comentários classificados, coleta em {data} UTC: {detalhe}")
+    except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
+        return "Fonte ou cobertura da coleta não verificadas nos manifestos. " + limite_texto
+    return "; ".join(detalhes) + ". " + limite_texto
 
 
 # ---------- metadados dos vídeos (dados/brutos/videos.csv) ----------

@@ -22,8 +22,8 @@ def intervalo_wilson(k: int, n: int, z: float = 1.96):
 
 
 def ic_bootstrap_por_video(df: pd.DataFrame, rotulo: str, n_boot: int = 2000, semente: int = 0):
-    """IC de 95% (em %) sorteando VÍDEOS com reposição. Mais honesto que o de Wilson quando os
-    comentários de um mesmo vídeo se parecem entre si (mesmo criador, mesmo público)."""
+    """IC de 95% (em %) por reamostragem de vídeos, tratando vídeos como unidades independentes.
+    Intervalos marginais não são testes de diferenças entre grupos."""
     por_video = df.groupby("video_id")["sentimento"].agg(
         k=lambda s: int((s == rotulo).sum()), n="size")
     k, n = por_video["k"].to_numpy(), por_video["n"].to_numpy()
@@ -31,13 +31,6 @@ def ic_bootstrap_por_video(df: pd.DataFrame, rotulo: str, n_boot: int = 2000, se
     pct = 100 * k[sorteio].sum(axis=1) / n[sorteio].sum(axis=1)
     inf, sup = np.percentile(pct, [2.5, 97.5])
     return float(inf), float(sup)
-
-
-def sobrepoe(a_inf, a_sup, b_inf, b_sup):
-    """True se os dois intervalos se sobrepõem (não dá para afirmar diferença)."""
-    if any(pd.isna(v) for v in (a_inf, a_sup, b_inf, b_sup)):
-        return None
-    return not (a_sup < b_inf or b_sup < a_inf)
 
 
 def resumo_por_video(df: pd.DataFrame) -> pd.DataFrame:
@@ -59,7 +52,7 @@ def resumo_por_video(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def resumo_por_dimensao(df: pd.DataFrame, coluna: str, incluir_total: bool = True,
-                        n_boot: int = 2000) -> pd.DataFrame:
+                        n_boot: int = 2000, calcular_intervalos: bool = True) -> pd.DataFrame:
     """Uma linha por categoria de `coluna` (e uma linha 'Todos'). Traz:
     - pct_* e ic_* (Wilson, por comentário);
     - media_videos_*: média das % de cada vídeo (cada vídeo pesa igual, vídeos grandes não dominam);
@@ -73,37 +66,34 @@ def resumo_por_dimensao(df: pd.DataFrame, coluna: str, incluir_total: bool = Tru
                  "score_medio": g["score"].mean()}
         for rotulo in ORDEM:
             k = int((g["sentimento"] == rotulo).sum())
-            baixo, alto = intervalo_wilson(k, n)
-            linha.update({f"pct_{rotulo}": 100 * k / n, f"ic_{rotulo}_inf": 100 * baixo,
-                          f"ic_{rotulo}_sup": 100 * alto})
+            linha[f"n_{rotulo}"] = k
+            linha[f"pct_{rotulo}"] = 100 * k / n
+            if calcular_intervalos:
+                baixo, alto = intervalo_wilson(k, n)
+                linha.update({f"ic_{rotulo}_inf": 100 * baixo, f"ic_{rotulo}_sup": 100 * alto})
             linha[f"media_videos_{rotulo}"] = g.groupby("video_id")["sentimento"].apply(
                 lambda s, r=rotulo: 100 * (s == r).mean()).mean()
-            if n_videos >= MIN_VIDEOS_BOOTSTRAP:
-                inf, sup = ic_bootstrap_por_video(g, rotulo, n_boot)
-            else:
-                inf = sup = np.nan
-            linha[f"ic_video_{rotulo}_inf"], linha[f"ic_video_{rotulo}_sup"] = inf, sup
+            if calcular_intervalos:
+                if n_videos >= MIN_VIDEOS_BOOTSTRAP:
+                    inf, sup = ic_bootstrap_por_video(g, rotulo, n_boot)
+                else:
+                    inf = sup = np.nan
+                linha[f"ic_video_{rotulo}_inf"], linha[f"ic_video_{rotulo}_sup"] = inf, sup
         linhas.append(linha)
     return pd.DataFrame(linhas)
 
 
 def comparar_grupos(df: pd.DataFrame, coluna: str, a: str, b: str) -> pd.DataFrame:
-    """Compara dois grupos: se os ICs se sobrepõem em todas as categorias, juntá-los é razoável."""
-    resumo = resumo_por_dimensao(df[df[coluna].isin([a, b])], coluna, incluir_total=False)
-    ra = resumo[resumo[coluna] == a].iloc[0]
-    rb = resumo[resumo[coluna] == b].iloc[0]
+    """Contagens, proporções e diferença descritiva (A menos B), sem decisão inferencial."""
     linhas = []
-    for r in ORDEM:
-        linhas.append({
-            "sentimento": r, "grupo_a": a, "grupo_b": b,
-            "n_a": int(ra["n_comentarios"]), "n_b": int(rb["n_comentarios"]),
-            "pct_a": ra[f"pct_{r}"], "ic_a_inf": ra[f"ic_{r}_inf"], "ic_a_sup": ra[f"ic_{r}_sup"],
-            "pct_b": rb[f"pct_{r}"], "ic_b_inf": rb[f"ic_{r}_inf"], "ic_b_sup": rb[f"ic_{r}_sup"],
-            "sobrepoe_ic_comentarios": sobrepoe(ra[f"ic_{r}_inf"], ra[f"ic_{r}_sup"],
-                                                rb[f"ic_{r}_inf"], rb[f"ic_{r}_sup"]),
-            "sobrepoe_ic_videos": sobrepoe(ra[f"ic_video_{r}_inf"], ra[f"ic_video_{r}_sup"],
-                                           rb[f"ic_video_{r}_inf"], rb[f"ic_video_{r}_sup"]),
-        })
+    grupos = [df[df[coluna] == nome] for nome in (a, b)]
+    for rotulo in ORDEM:
+        ns = [len(g) for g in grupos]
+        ks = [int((g["sentimento"] == rotulo).sum()) for g in grupos]
+        pcts = [100 * k / n if n else float("nan") for k, n in zip(ks, ns)]
+        linhas.append({"sentimento": rotulo, "grupo_a": a, "grupo_b": b,
+                       "n_a": ns[0], "n_b": ns[1], "contagem_a": ks[0], "contagem_b": ks[1],
+                       "pct_a": pcts[0], "pct_b": pcts[1], "delta_pp": pcts[0] - pcts[1]})
     return pd.DataFrame(linhas)
 
 

@@ -13,6 +13,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from src.analise import estatisticas as est, ides as an_ides
+from src import comum
 
 RAIZ = Path(__file__).resolve().parent
 PROC = RAIZ / "dados" / "processados"
@@ -23,7 +24,7 @@ COR_TEXTO_GRAFICO = "#3e1020"
 ORDENS = {"Saldo (% positivo − % negativo)": "saldo", "% positivo": "pct_positivo",
           "% negativo": "pct_negativo", "Nº de comentários": "n_comentarios"}
 
-st.set_page_config(page_title="Qual a Melhor IDE?", page_icon="🧑‍💻", layout="wide")
+st.set_page_config(page_title="Menções de IDEs", page_icon="🧑‍💻", layout="wide")
 
 from src.interface import aplicar_estilos
 aplicar_estilos()
@@ -78,13 +79,15 @@ if not all(a.exists() for a in arquivos):
 try:
     mencoes_all, comentarios = carregar(tuple(a.stat().st_mtime for a in arquivos))
     obrigatorias = {"ide", "nome_video", "video_id", "isolada", "escopo_texto", "texto", "texto_mencao", "comentario_id", "sentimento", "score", "lemas"}
-    if comentarios.empty or "metodo_sentimento" not in comentarios or not obrigatorias.issubset(mencoes_all.columns):
+    if "metodo_sentimento" not in comentarios or not obrigatorias.issubset(mencoes_all.columns):
         raise ValueError("Dados vazios ou colunas necessárias ausentes")
 except Exception as erro:
     st.error(f"Não foi possível carregar os dados da Etapa 1: {erro}. Confira os arquivos processados.")
     st.stop()
 if mencoes_all.empty:
-    st.warning("Nenhuma IDE do catálogo foi citada nos comentários. Confira `src/preprocessamento/ides.py`.")
+    st.metric("Menções analisadas", "0")
+    st.info("Zero menções de IDE nos comentários classificados desta execução.")
+    st.caption(comum.descrever_coleta(comentarios, RAIZ / "dados" / "brutos" / "youtube"))
     st.stop()
 metodo = comentarios["metodo_sentimento"].iloc[0]
 
@@ -92,8 +95,8 @@ metodo = comentarios["metodo_sentimento"].iloc[0]
 with st.sidebar:
     st.markdown(
         '<div class="brand"><div class="brand-mark">&lt;/&gt;</div>'
-        '<div class="brand-name">Qual a Melhor<br><em>IDE?</em></div>'
-        '<div class="brand-description">Análise de sentimentos com dados reais da comunidade de desenvolvedores.</div>'
+        '<div class="brand-name">Menções de<br><em>IDEs</em></div>'
+        '<div class="brand-description">Sentimento atribuído a trechos de comentários selecionados.</div>'
         '</div><div class="section-label">Explorar a pesquisa</div>',
         unsafe_allow_html=True,
     )
@@ -133,15 +136,15 @@ ok = r[r["amostra_suficiente"]]
 st.markdown(
     '<section class="hero"><div class="hero-copy">'
     '<div class="section-label">Pesquisa · comunidade · desenvolvimento</div>'
-    '<h1>Qual a Melhor<br><span>IDE?</span></h1>'
-    '<p>Descubra o que a comunidade realmente pensa sobre as principais IDEs, '
+    '<h1>Menções de<br><span>IDEs</span></h1>'
+    '<p>Explore o sentimento atribuído a trechos que mencionam IDEs, '
     'a partir da análise de sentimentos em comentários públicos do YouTube.</p>'
     '</div><div class="hero-visual">'
     '<div class="hero-art"><div class="hero-art-header">'
     '<span class="hero-art-dot"></span><span class="hero-art-dot"></span><span class="hero-art-dot"></span>'
     '<span class="hero-art-filename">sentimento.py</span></div>'
     '<code class="hero-art-code"><span class="orange">sentimentos</span> = analisar(comentarios)<br>'
-    '&nbsp;&nbsp;modelo = <strong>"comunidade"</strong><br>'
+    '&nbsp;&nbsp;fonte = <strong>"comentários"</strong><br>'
     '&nbsp;&nbsp;<span class="orange">resultado</span> = comparar(ides)</code></div>'
     '<svg class="hero-illustration" viewBox="0 0 320 230" aria-hidden="true" focusable="false">'
     '<defs><linearGradient id="hero-card" x1="0" y1="0" x2="1" y2="1">'
@@ -195,13 +198,13 @@ aba_geral, aba_sent, aba_porque, aba_video, aba_explorar, aba_sobre = st.tabs(
 with aba_geral:
     top = r.head(10)
     c1, c2, c3 = st.columns(3)
-    c1.metric("IDE mais citada", top.iloc[0]["ide"], f"{top.iloc[0]['n_comentarios']} comentários", delta_color="off",
+    c1.metric("IDE mais citada", top.iloc[0]["ide"], f"{top.iloc[0]['n_comentarios']} menções · {top.iloc[0]['n_videos']} vídeo(s)" + (" · único vídeo" if top.iloc[0]["n_videos"] == 1 else ""), delta_color="off",
               border=True)
     if len(ok):
         melhor, pior = ok.loc[ok["saldo"].idxmax()], ok.loc[ok["saldo"].idxmin()]
-        c2.metric("Melhor saldo", melhor["ide"], f"{melhor['saldo']:+.0f} p.p. (n={melhor['n_comentarios']})",
+        c2.metric("Maior saldo observado", melhor["ide"], f"{melhor['saldo']:+.0f} p.p. · {melhor['n_comentarios']} menções · {melhor['n_videos']} vídeo(s)" + (" · único vídeo" if melhor["n_videos"] == 1 else ""), delta_color="off",
                   border=True)
-        c3.metric("Pior saldo", pior["ide"], f"{pior['saldo']:+.0f} p.p. (n={pior['n_comentarios']})", border=True)
+        c3.metric("Menor saldo observado", pior["ide"], f"{pior['saldo']:+.0f} p.p. · {pior['n_comentarios']} menções · {pior['n_videos']} vídeo(s)" + (" · único vídeo" if pior["n_videos"] == 1 else ""), delta_color="off", border=True)
     painel_grafico, painel_insights = st.columns([1.7, 1], gap="medium")
     with painel_grafico:
         with st.container(border=True):
@@ -229,11 +232,11 @@ with aba_geral:
             itens_insight = [
                 ("↗", f"{escape(str(lider_positivo['ide']))}: maior proporção positiva",
                  f"{lider_positivo['pct_positivo']:.1f}% de sentimentos positivos em "
-                 f"{int(lider_positivo['n_comentarios'])} menções."),
+                 f"{int(lider_positivo['n_comentarios'])} menções em {int(lider_positivo['n_videos'])} vídeo(s)" + (" (único vídeo)." if lider_positivo["n_videos"] == 1 else ".")),
                 ("◎", f"{escape(str(maior_amostra['ide']))}: mais mencionada",
-                 f"{int(maior_amostra['n_comentarios'])} comentários em {int(maior_amostra['n_videos'])} vídeos."),
+                 f"{int(maior_amostra['n_comentarios'])} menções em {int(maior_amostra['n_videos'])} vídeo(s)" + (" (único vídeo)." if maior_amostra["n_videos"] == 1 else ".")),
                 ("!", f"{escape(str(lider_negativo['ide']))}: mais avaliações negativas",
-                 f"{lider_negativo['pct_negativo']:.1f}% negativas; considere o tamanho da amostra ao comparar."),
+                 f"{lider_negativo['pct_negativo']:.1f}% negativas em {int(lider_negativo['n_comentarios'])} menções e {int(lider_negativo['n_videos'])} vídeo(s)" + (" (único vídeo)." if lider_negativo["n_videos"] == 1 else ".")),
             ]
         else:
             itens_insight = [
@@ -257,9 +260,9 @@ with aba_geral:
         destaque = ok.loc[ok["saldo"].idxmax()]
         resumo_conclusao = (
             f"{escape(str(destaque['ide']))} apresenta o maior saldo observado "
-            f"({destaque['saldo']:+.1f} pontos percentuais) entre as {len(ok)} IDEs "
+            f"({destaque['saldo']:+.1f} pontos percentuais; {int(destaque['n_comentarios'])} menções em {int(destaque['n_videos'])} vídeo(s)" + (", único vídeo" if destaque["n_videos"] == 1 else "") + f") entre as {len(ok)} IDEs "
             f"com pelo menos {min_mencoes} menções. Isso é um sinal descritivo, não uma prova "
-            "de que as diferenças sejam estatisticamente significativas."
+            "de preferência ou superioridade."
         )
     else:
         resumo_conclusao = (
@@ -269,7 +272,7 @@ with aba_geral:
     st.markdown(
         '<section class="conclusion"><div><strong>Conclusão da amostra</strong>'
         f'<p>{resumo_conclusao}</p></div>'
-        '<div class="conclusion-tag">Dados que ajudam<br>a escolher <span>melhor.</span></div></section>',
+        '<div class="conclusion-tag">Descrição dos<br><span>comentários.</span></div></section>',
         unsafe_allow_html=True,
     )
 
@@ -280,7 +283,7 @@ with aba_sent:
     else:
         ordem_nome = st.radio("Ordenar por", list(ORDENS), horizontal=True)
         o = ok.sort_values(ORDENS[ordem_nome], ascending=False)
-        rotulos = [f"{i}  (n={n})" for i, n in zip(o["ide"], o["n_comentarios"])]
+        rotulos = [f"{i} ({n} menções, {v} vídeo(s)" + (", único vídeo)" if v == 1 else ")") for i, n, v in zip(o["ide"], o["n_comentarios"], o["n_videos"])]
         fig = go.Figure()
         for s in est.ORDEM:
             fig.add_trace(go.Bar(
@@ -293,45 +296,23 @@ with aba_sent:
         fig.update_xaxes(title="% dos comentários que citam a IDE", range=[0, 100], automargin=True)
         st.plotly_chart(figura(fig, 160 + 36 * len(o), legenda_inferior=True), width="stretch")
 
-        st.subheader("As diferenças entre IDEs são reais?")
-        st.caption("Ponto = % de positivos. Barra escura = intervalo de confiança de 95% (Wilson). "
-                   "Barra amarela = intervalo sorteando **vídeos** (mais conservador; só com 5+ vídeos). "
-                   "**Barras que se sobrepõem: não dá para afirmar que as IDEs diferem.**")
-        mostrar_video = st.toggle("Mostrar intervalo por vídeo (bootstrap)", value=True)
-        d = ok.sort_values("pct_positivo", ascending=False).reset_index(drop=True)
-        fig = go.Figure()
-        y = list(range(len(d)))
-        fig.add_trace(go.Scatter(
-            x=d["pct_positivo"], y=[i + 0.12 for i in y], mode="markers", name="IC por comentário (Wilson)",
-            marker=dict(color=COR_BASE, size=10),
-            error_x=dict(type="data", symmetric=False, color=COR_BASE, thickness=3, width=0,
-                         array=d["ic_positivo_sup"] - d["pct_positivo"],
-                         arrayminus=d["pct_positivo"] - d["ic_positivo_inf"]),
-            hovertemplate="%{x:.0f}% positivos<extra></extra>"))
-        if mostrar_video and d["ic_video_positivo_inf"].notna().any():
-            dv = d.dropna(subset=["ic_video_positivo_inf"])
-            fig.add_trace(go.Scatter(
-                x=dv["pct_positivo"], y=[i - 0.12 for i in dv.index], mode="markers", name="IC por vídeo (bootstrap)",
-                marker=dict(color="#e9c46a", size=10),
-                error_x=dict(type="data", symmetric=False, color="#e9c46a", thickness=3, width=0,
-                             array=dv["ic_video_positivo_sup"] - dv["pct_positivo"],
-                             arrayminus=dv["pct_positivo"] - dv["ic_video_positivo_inf"]),
-                hovertemplate="%{x:.0f}% positivos<extra></extra>"))
-        fig.update_yaxes(tickmode="array", tickvals=y, ticktext=[f"{i} (n={n})" for i, n in zip(d["ide"], d["n_comentarios"])],
-                         autorange="reversed", automargin=True)
-        fig.update_xaxes(title="% de comentários positivos", range=[0, 100])
-        st.plotly_chart(figura(fig, 160 + 44 * len(d), legenda_inferior=True), width="stretch")
+        st.caption("% por menção usa todas as menções da IDE; a média por vídeo dá peso igual "
+                   "aos vídeos nos quais a IDE aparece. Mudanças de ordem entre as medidas refletem "
+                   "sensibilidade à ponderação, não superioridade.")
 
         st.subheader("Tabela")
         tabela = pd.DataFrame({
-            "IDE": o["ide"], "Comentários": o["n_comentarios"], "Vídeos": o["n_videos"],
+            "IDE": o["ide"], "Menções": o["n_comentarios"], "Vídeos": o["n_videos"],
+            "Cobertura": ["único vídeo" if v == 1 else "" for v in o["n_videos"]],
+            "Positivas": o["n_positivo"], "Neutras": o["n_neutro"], "Negativas": o["n_negativo"],
             "% positivo": o["pct_positivo"], "% neutro": o["pct_neutro"], "% negativo": o["pct_negativo"],
-            "Saldo": o["saldo"], "Score médio": o["score_medio"], "% citações isoladas": o["pct_isoladas"],
-            "IC positivos (95%)": [f"{lo:.0f}–{hi:.0f}%" for lo, hi in zip(o["ic_positivo_inf"], o["ic_positivo_sup"])]})
+            "% positivo médio por vídeo": o["media_videos_positivo"],
+            "Saldo": o["saldo"], "Score médio": o["score_medio"], "% citações isoladas": o["pct_isoladas"]})
         st.dataframe(
             tabela, hide_index=True, width="stretch",
             column_config={
-                "% positivo": st.column_config.ProgressColumn(format="%.0f%%", min_value=0, max_value=100),
+                "% positivo": st.column_config.ProgressColumn(format="%.2f%%", min_value=0, max_value=100),
+                "% positivo médio por vídeo": st.column_config.NumberColumn(format="%.2f%%"),
                 "% neutro": st.column_config.NumberColumn(format="%.0f%%"),
                 "% negativo": st.column_config.NumberColumn(format="%.0f%%"),
                 "Saldo": st.column_config.NumberColumn(format="%+.0f"),
@@ -350,7 +331,7 @@ with aba_porque:
     sub = m[m["ide"] == escolha]
     linha = r[r["ide"] == escolha].iloc[0]
     a, b, c, d_ = st.columns(4)
-    a.metric("Comentários", int(linha["n_comentarios"]), border=True)
+    a.metric("Menções", int(linha["n_comentarios"]), f"{int(linha['n_videos'])} vídeo(s)" + (" · único vídeo" if linha["n_videos"] == 1 else ""), delta_color="off", border=True)
     b.metric("Positivo", f"{linha['pct_positivo']:.0f}%", border=True)
     c.metric("Neutro", f"{linha['pct_neutro']:.0f}%", border=True)
     d_.metric("Negativo", f"{linha['pct_negativo']:.0f}%", border=True)
@@ -409,7 +390,7 @@ with aba_video:
         z, escala, zmid, fmt = saldo.where(cont >= celula_min), "RdYlGn", 0, "%{z:+.0f}"
         titulo = "Saldo por IDE e vídeo"
     fig = go.Figure(go.Heatmap(z=z.values, x=z.columns, y=z.index, colorscale=escala, zmid=zmid, xgap=2, ygap=2,
-                               hovertemplate="<b>%{y}</b><br>%{x}<br>" + fmt.replace("%{z", "valor: %{z") + "<extra></extra>",
+                               customdata=cont.values, hovertemplate="<b>%{y}</b><br>%{x}<br>" + fmt.replace("%{z", "valor: %{z") + "<br>%{customdata} menções · 1 vídeo<extra></extra>",
                                colorbar=dict(title="")))
     fig.update_yaxes(autorange="reversed")
     fig.update_xaxes(tickangle=-45)
@@ -442,9 +423,9 @@ with aba_explorar:
 with aba_sobre:
     st.subheader("Como ler")
     st.markdown(
-        "- **Menção** = um comentário que cita a IDE. Se cita só uma, vale o comentário inteiro; se cita várias, "
+        "- **Menção** = par único comentário–IDE; um comentário pode aparecer em duas ou mais IDEs. Se cita só uma, vale o comentário inteiro; se cita várias, "
         "vale a frase (ou o trecho entre vírgulas/\"mas\") em que ela aparece.\n"
-        "- **Saldo** = % positivo − % negativo. **Intervalos que se sobrepõem** = não dá para afirmar diferença.\n"
+        "- **Saldo** = % positivo − % negativo, calculado sobre as menções da IDE.\n"
         "- **Citação isolada** = o trecho analisado cita só aquela IDE (sem comparação).")
     st.subheader("Qualidade da detecção")
     e1, e2 = st.columns(2)
@@ -461,6 +442,7 @@ with aba_sobre:
         "(`src/preprocessamento/ides.py`) não aparecem.\n"
         "- O sentimento é do **trecho**, não uma opinião estruturada: reflete também tom, ironia e elogio ao criador. "
         "Em comparações (\"X é melhor que Y\"), o modelo tende a dar o mesmo rótulo às duas.\n"
-        "- Poucas menções por IDE e comentários do mesmo vídeo parecidos entre si: use os intervalos de confiança.\n"
+        "- Poucas menções e comentários do mesmo vídeo podem limitar a interpretação. O sentimento não foi validado por anotação humana.\n"
         "- Vários vídeos são dos mesmos canais; o público de cada vídeo pode favorecer certas IDEs.\n"
-        "- A amostra são os comentários mais recentes de cada vídeo.")
+        "- A seleção não permite concluir preferência da comunidade ou representatividade.")
+    st.caption(comum.descrever_coleta(comentarios, RAIZ / "dados" / "brutos" / "youtube"))

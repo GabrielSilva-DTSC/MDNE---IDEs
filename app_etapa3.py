@@ -1,7 +1,9 @@
 """Exploração dos resultados locais de áudio e inspeção visual da Etapa 3."""
 import json
+import hashlib
 from pathlib import Path, PureWindowsPath
 
+import numpy as np
 import pandas as pd
 import plotly.express as px
 import streamlit as st
@@ -36,6 +38,63 @@ def ler_csv(caminho, campos):
         return None
 
 
+def carregar_mapa(identificador, origem):
+    """Valida os artefatos antes de associar coordenadas à fonte selecionada."""
+    meta_path = caminho_relativo(f"{identificador}_segmentos_semantica.json")
+    cluster_esperado = caminho_relativo(f"{identificador}_segmentos_clusters.csv")
+    if meta_path is None or not meta_path.is_file() or cluster_esperado is None or not cluster_esperado.is_file():
+        raise ValueError("artefatos do mapa ausentes")
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    campos_meta = {"origem_csv", "origem_sha256", "arquivo_clusters", "modelo_embedding", "seed", "clusters", "quantidade_segmentos", "status", "limitacoes"}
+    if not isinstance(meta, dict) or not campos_meta.issubset(meta):
+        raise ValueError("metadados incompletos")
+    if (meta["status"] != "ok" or not isinstance(meta["modelo_embedding"], str) or not meta["modelo_embedding"].strip()
+            or not isinstance(meta["limitacoes"], str) or not meta["limitacoes"].strip()
+            or type(meta["seed"]) is not int or type(meta["clusters"]) is not int or meta["clusters"] < 1
+            or type(meta["quantidade_segmentos"]) is not int or meta["quantidade_segmentos"] < 1):
+        raise ValueError("metadados inválidos ou processamento incompleto")
+    if origem is None or not origem.is_file() or caminho_relativo(meta["origem_csv"]) != origem.resolve():
+        raise ValueError("origem do mapa difere do CSV selecionado ou caminho inválido")
+    if caminho_relativo(meta["arquivo_clusters"]) != cluster_esperado:
+        raise ValueError("caminho do arquivo de clusters inválido")
+    if hashlib.sha256(origem.read_bytes()).hexdigest() != meta["origem_sha256"]:
+        raise ValueError("hash da origem alterado")
+
+    fonte = pd.read_csv(origem, encoding="utf-8-sig", dtype={"video_id": "string", "segmento": "string"})
+    mapa = pd.read_csv(cluster_esperado, encoding="utf-8-sig", dtype={"segmento_id": "string", "cluster_id": "string"})
+    campos_fonte = {"video_id", "segmento", "texto", "inicio_segundos", "fim_segundos", "sentimento", "score"}
+    campos_mapa = campos_fonte | {"segmento_id", "cluster_id", "status_cluster", "pca_1", "pca_2"}
+    if not campos_fonte.issubset(fonte.columns) or not campos_mapa.issubset(mapa.columns):
+        raise ValueError("colunas necessárias ausentes")
+    video = fonte["video_id"]
+    numero = fonte["segmento"]
+    if video.isna().any() or not video.eq(identificador).all() or not numero.str.fullmatch(r"[1-9][0-9]*", na=False).all():
+        raise ValueError("identificação dos segmentos da fonte inválida")
+    fonte["segmento_id"] = video + ":" + numero
+    for tabela in (fonte, mapa):
+        ids_mapa = tabela["segmento_id"]
+        if ids_mapa.isna().any() or ids_mapa.str.strip().eq("").any() or ids_mapa.duplicated().any():
+            raise ValueError("IDs de segmentos ausentes ou duplicados")
+    if len(fonte) != meta["quantidade_segmentos"] or len(mapa) != len(fonte) or set(fonte["segmento_id"]) != set(mapa["segmento_id"]):
+        raise ValueError("IDs ou quantidade não correspondem à fonte")
+    estados = {"agrupado", "texto_vazio", "embedding_ausente", "embedding_invalido", "vetores_insuficientes"}
+    if mapa["status_cluster"].isna().any() or not mapa["status_cluster"].isin(estados).all():
+        raise ValueError("status de cluster inválido")
+    agrupado = mapa["status_cluster"].eq("agrupado")
+    grupos = mapa.loc[agrupado, "cluster_id"]
+    if (not grupos.str.fullmatch(r"(?:0|[1-9][0-9]*)", na=False).all()
+            or any(int(g) >= meta["clusters"] for g in grupos)
+            or mapa.loc[~agrupado, "cluster_id"].notna().any()):
+        raise ValueError("IDs de cluster inválidos")
+    for eixo in ("pca_1", "pca_2"):
+        mapa[eixo] = pd.to_numeric(mapa[eixo], errors="coerce")
+        if not np.isfinite(mapa.loc[agrupado, eixo]).all():
+            raise ValueError("coordenadas de segmentos agrupados inválidas")
+    pontos = fonte.merge(mapa[["segmento_id", "cluster_id", "status_cluster", "pca_1", "pca_2"]],
+                         on="segmento_id", how="inner", validate="one_to_one")
+    return pontos, meta
+
+
 ids = set()
 if PASTA.exists():
     for padrao, sufixo in (("*_manifesto.json", "_manifesto.json"), ("*_segmentos.csv", "_segmentos.csv")):
@@ -45,12 +104,20 @@ if not ids:
     st.stop()
 
 def prioridade(identificador):
+    origem = caminho_relativo(f"{identificador}_segmentos.csv")
     try:
         dados = json.loads((PASTA / f"{identificador}_manifesto.json").read_text(encoding="utf-8"))
         atual = isinstance(dados.get("transcricao"), dict) and bool(dados["transcricao"].get("modelo")) and isinstance(dados.get("visual"), dict)
-        return (not atual, identificador)
+        if isinstance(dados.get("transcricao"), dict) and isinstance(dados.get("visual"), dict):
+            origem = caminho_relativo(dados.get("arquivo_segmentos"))
     except (OSError, ValueError, AttributeError):
-        return (True, identificador)
+        atual = False
+    try:
+        carregar_mapa(identificador, origem)
+        tem_mapa = True
+    except (OSError, ValueError, TypeError, KeyError, pd.errors.ParserError):
+        tem_mapa = False
+    return (not tem_mapa, not atual, identificador)
 
 
 with st.sidebar:
@@ -72,13 +139,13 @@ transcricao = manifesto.get("transcricao")
 visual = manifesto.get("visual")
 legado = not isinstance(transcricao, dict) or not isinstance(visual, dict)
 if legado:
-    st.warning("Resultado legado não validado: modelo e origem não estão comprovados.")
+    st.warning("Resultado legado não validado: modelo de transcrição e método de sentimento não registrados; a origem da transcrição não está comprovada. Os metadados do mapa são verificados separadamente.")
 st.subheader(str(manifesto.get("nome_video") or escolhido))
 if isinstance(transcricao, dict):
     st.caption(f"Transcrição: modelo {transcricao.get('modelo') or 'não informado'} · dispositivo {transcricao.get('device') or 'não informado'}")
 
 # Nome convencional permite consultar CSV legado, sem confiar em caminhos Windows do manifesto.
-segmentos_path = caminho_relativo(manifesto.get("arquivo_segmentos")) if not legado else PASTA / f"{escolhido}_segmentos.csv"
+segmentos_path = caminho_relativo(manifesto.get("arquivo_segmentos")) if not legado else caminho_relativo(f"{escolhido}_segmentos.csv")
 segmentos = ler_csv(segmentos_path, {"inicio_segundos", "fim_segundos", "texto", "sentimento"})
 audio = caminho_relativo(manifesto.get("arquivo_audio")) if not legado else PASTA / f"{escolhido}.wav"
 if audio and audio.is_file():
@@ -89,7 +156,7 @@ if audio and audio.is_file():
 else:
     st.info("Áudio indisponível para reprodução local.")
 
-aba_audio, aba_visual = st.tabs(["Transcrição e sentimento", "Quadros e medidas visuais"])
+aba_audio, aba_mapa, aba_visual = st.tabs(["Transcrição e sentimento", "Mapa semântico / Clusters dos segmentos", "Quadros e medidas visuais"])
 with aba_audio:
     if segmentos is None or segmentos.empty:
         st.info("Nenhum segmento disponível para este arquivo.")
@@ -115,6 +182,35 @@ with aba_audio:
             st.dataframe(filtrado[colunas].sort_values("inicio_segundos"), hide_index=True, width="stretch")
             st.download_button("Baixar segmentos filtrados (CSV)", filtrado.to_csv(index=False).encode("utf-8-sig"), "segmentos.csv", "text/csv")
     st.caption("Transcrição e sentimento podem conter erros; compare com o áudio.")
+
+with aba_mapa:
+    st.subheader("Mapa semântico dos segmentos")
+    st.caption("Embeddings do texto da transcrição, não da acústica. A PCA é uma aproximação em duas dimensões; o K-means foi ajustado no espaço original de 384 dimensões, antes dos filtros. Os grupos são exploratórios.")
+    try:
+        pontos, meta_mapa = carregar_mapa(escolhido, segmentos_path)
+    except (OSError, ValueError, TypeError, KeyError, pd.errors.ParserError) as erro:
+        st.info(f"Mapa indisponível: {erro}. O mapa existente está disponível apenas para a versão completa; para outra origem, gere os artefatos correspondentes e atualizados.")
+    else:
+        pontos["sentimento"] = pontos["sentimento"].fillna("sem classificação").replace("", "sem classificação")
+        pontos = pontos[pontos["status_cluster"] == "agrupado"].copy()
+        ids_clusters = sorted(pontos["cluster_id"].unique(), key=int)
+        paleta = ["#FF8B5B", "#77C9B3", "#AFC9FF", "#E7B5F0", "#F6D478", "#FA9EAF", "#A9D887", "#8AD6E5", "#D5B29A", "#BDB6FF", "#F4AA72", "#8BD1C1"]
+        cores = {ident: paleta[i % len(paleta)] for i, ident in enumerate(ids_clusters)}
+        with st.sidebar:
+            clusters_selecionados = st.multiselect("Clusters dos segmentos", ids_clusters, default=ids_clusters)
+        pontos_filtrados = pontos[pontos["sentimento"].isin(sentimentos) & pontos["cluster_id"].isin(clusters_selecionados)]
+        st.caption(f"Mostrando {len(pontos_filtrados)} de {len(pontos)} segmentos agrupados; {meta_mapa['quantidade_segmentos']} segmentos na origem.")
+        st.caption(f"Modelo de embedding: {meta_mapa['modelo_embedding']} · seed {meta_mapa['seed']} · {meta_mapa['limitacoes']}")
+        if pontos_filtrados.empty:
+            st.info("Nenhum segmento agrupado corresponde aos filtros atuais.")
+        else:
+            fig_mapa = px.scatter(pontos_filtrados, x="pca_1", y="pca_2", color="cluster_id", color_discrete_map=cores,
+                                  category_orders={"cluster_id": ids_clusters}, labels={"cluster_id": "Cluster", "pca_1": "PCA 1", "pca_2": "PCA 2"},
+                                  hover_data={"segmento_id": True, "inicio_segundos": True, "fim_segundos": True, "texto": True, "sentimento": True, "pca_1": False, "pca_2": False},
+                                  opacity=0.85, title="Projeção PCA dos segmentos por cluster")
+            fig_mapa.update_traces(marker={"size": 8, "line": {"width": 0.6, "color": "#23040D"}})
+            tema_grafico_escuro(fig_mapa)
+            st.plotly_chart(fig_mapa, width="stretch", theme=None, key="mapa_segmentos")
 
 with aba_visual:
     if not isinstance(visual, dict):
