@@ -28,8 +28,13 @@ logger = logging.getLogger("etapa1")
 def main(entrada: Path = None, usar_modelo: bool = True, metadados: Path = comum.VIDEOS_CSV,
          min_mencoes: int = an_ides.MIN_MENCOES_PADRAO):
     comum.garantir_pastas()
-    for antiga in comum.ASSETS.glob("nuvem_*.png"):       # evita sobras de execuções anteriores
-        antiga.unlink()
+    # Apenas artefatos desta etapa e com nomes conhecidos são invalidados.
+    for nome in ("ides_mais_citadas.png", "sentimento_por_ide.png", "intervalos_positivos_ide.png",
+                 "nuvem_todos.png", "sentimento_por_video.png", "distribuicao_score.png",
+                 "termos_por_sentimento.png", "entidades.png"):
+        (comum.ASSETS / nome).unlink(missing_ok=True)
+    for nome in ("resumo_por_ide.csv", "termos_por_ide.csv", "exemplos_por_ide.csv"):
+        (comum.TABELAS / nome).unlink(missing_ok=True)
 
     # 0) Leitura: uma execução (--entrada) ou todas as coletas
     if entrada:
@@ -63,13 +68,18 @@ def main(entrada: Path = None, usar_modelo: bool = True, metadados: Path = comum
     # 3) Sentimento dos comentários (só no recorte) — panorama geral
     analisador = AnalisadorSentimento(usar_modelo)
     usados = df[df["classificar"]].reset_index(drop=True)
-    usados = analisador.aplicar(usados, "texto_leve")
+    if usados.empty:
+        # Evita chamar o preditor de modelo com lote vazio.
+        for coluna in ("sentimento", "p_pos", "p_neu", "p_neg", "score", "metodo_sentimento"):
+            usados[coluna] = pd.Series(dtype="object")
+    else:
+        usados = analisador.aplicar(usados, "texto_leve")
     usados.to_csv(comum.PROCESSADOS / "comentarios_sentimento.csv", index=False, encoding="utf-8-sig")
 
     # 4) IDEs citadas: uma menção = (comentário, IDE). O sentimento é do TRECHO que fala da IDE.
     mencoes = ides.extrair_mencoes(usados, "texto_leve")
     logger.info("%d comentários citam alguma IDE (%.0f%% dos classificados); %d menções no total",
-                mencoes["comentario_id"].nunique(), 100 * mencoes["comentario_id"].nunique() / len(usados),
+                mencoes["comentario_id"].nunique(), 100 * mencoes["comentario_id"].nunique() / len(usados) if len(usados) else 0,
                 len(mencoes))
     resumo_ide = pd.DataFrame()
     if mencoes.empty:
@@ -79,9 +89,10 @@ def main(entrada: Path = None, usar_modelo: bool = True, metadados: Path = comum
         mencoes["texto_mencao_pesado"] = mencoes["texto_mencao"].apply(
             lambda t: limpeza.limpeza_pesada(ides.remover_nomes(t)))
         mencoes = nlp_spacy.processar(mencoes, "texto_mencao", "texto_mencao_pesado")
-        mencoes.drop(columns=["texto_mencao_pesado"]).to_csv(
-            comum.PROCESSADOS / "mencoes_ides.csv", index=False, encoding="utf-8-sig")
         resumo_ide = an_ides.resumo_por_ide(mencoes, min_mencoes)
+    # Inclusive sem menções, conserva o mesmo esquema da saída preenchida.
+    mencoes.drop(columns=["texto_mencao_pesado"], errors="ignore").to_csv(
+        comum.PROCESSADOS / "mencoes_ides.csv", index=False, encoding="utf-8-sig")
 
     # 5) Estatísticas
     t = comum.TABELAS
@@ -112,17 +123,20 @@ def main(entrada: Path = None, usar_modelo: bool = True, metadados: Path = comum
             graficos.sentimento_por_dimensao(
                 por_saldo, "ide", f"Sentimento por IDE (IDEs com {min_mencoes}+ comentários)",
                 "sentimento_por_ide.png")
-            graficos.intervalos_positivos(com_amostra, "ide", "intervalos_positivos_ide.png")
         else:
             logger.warning("Nenhuma IDE chegou a %d menções: sem gráficos de sentimento por IDE.", min_mencoes)
-    graficos.sentimento_por_video(por_video)
-    graficos.distribuicao_score(usados)
+    if not usados.empty:
+        graficos.sentimento_por_video(por_video)
+        graficos.distribuicao_score(usados)
     graficos.termos(tab_termos)
     graficos.entidades(tab_ent)
     graficos.nuvem(usados, "todos", "Termos mais frequentes (todos os vídeos)")
 
-    logger.info("Sentimento geral dos comentários (método: %s): %.0f%% positivo, %.0f%% neutro, %.0f%% negativo",
-                usados["metodo_sentimento"].iloc[0], *(100 * (usados["sentimento"] == r).mean() for r in est.ORDEM))
+    if not usados.empty:
+        logger.info("Sentimento geral dos comentários (método: %s): %.0f%% positivo, %.0f%% neutro, %.0f%% negativo",
+                    usados["metodo_sentimento"].iloc[0], *(100 * (usados["sentimento"] == r).mean() for r in est.ORDEM))
+    else:
+        logger.info("Nenhum comentário classificado.")
     if not resumo_ide.empty:
         colunas = ["ide", "n_comentarios", "n_videos", "pct_positivo", "pct_neutro", "pct_negativo", "saldo"]
         logger.info("Sentimento por IDE (da mais citada):\n%s",
