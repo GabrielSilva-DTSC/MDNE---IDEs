@@ -38,12 +38,12 @@ class TestEtapa3(unittest.TestCase):
         with self.assertRaises(ValueError):
             extrair_id_video("não é um link válido")
 
-    def gerar_midia(self, pasta, video=True):
+    def gerar_midia(self, pasta, video=True, duracao=2):
         caminho = pasta / ("teste.mp4" if video else "teste.wav")
         comando = ["ffmpeg", "-v", "error", "-y"]
         if video:
-            comando += ["-f", "lavfi", "-i", "color=c=red:s=64x48:r=5:d=2"]
-        comando += ["-f", "lavfi", "-i", "sine=frequency=440:duration=2", "-t", "2", "-threads", "1", str(caminho)]
+            comando += ["-f", "lavfi", "-i", f"color=c=red:s=64x48:r=5:d={duracao}"]
+        comando += ["-f", "lavfi", "-i", f"sine=frequency=440:duration={duracao}", "-t", str(duracao), "-threads", "1", str(caminho)]
         subprocess.run(comando, check=True, capture_output=True)
         return caminho
 
@@ -78,6 +78,27 @@ class TestEtapa3(unittest.TestCase):
             manifesto = json.loads((raiz / "saida/audio_manifesto.json").read_text())
             self.assertEqual(manifesto["visual"]["estado"], "sem_video")
             self.assertTrue(pd.read_csv(raiz / "saida/audio_quadros.csv").empty)
+
+    def test_audio_puro_remove_apenas_quadros_da_execucao_anterior(self):
+        with tempfile.TemporaryDirectory() as temp:
+            raiz = Path(temp)
+            saida = raiz / "saida"
+            video = self.gerar_midia(raiz, duracao=1)
+            audio = self.gerar_midia(raiz, video=False, duracao=1)
+            executar_etapa3(video, video_id="mesmo", nome_video="A", pasta_saida=saida,
+                            transcritor=FakeTranscritor([]))
+            pasta = saida / "mesmo_quadros"
+            imagem = pasta / "quadro_0000.png"
+            self.assertTrue(imagem.is_file())
+            outro = pasta / "anotacao.txt"
+            outro.write_text("preservar", encoding="utf-8")
+            executar_etapa3(audio, video_id="mesmo", nome_video="A", pasta_saida=saida,
+                            transcritor=FakeTranscritor([]))
+            manifesto = json.loads((saida / "mesmo_manifesto.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifesto["visual"]["estado"], "sem_video")
+            self.assertTrue(pd.read_csv(saida / "mesmo_quadros.csv").empty)
+            self.assertFalse(imagem.exists())
+            self.assertEqual(outro.read_text(encoding="utf-8"), "preservar")
 
     def test_timestamps_caminhos_e_erros(self):
         with tempfile.TemporaryDirectory() as temp:

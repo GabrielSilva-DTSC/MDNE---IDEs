@@ -78,6 +78,13 @@ def _info_midia(caminho):
         raise ErroEtapa3("ffprobe retornou dados inválidos") from erro
 
 
+def _limpar_quadros_gerados(quadros, atuais=()):
+    if quadros.is_dir():
+        for anterior in quadros.iterdir():
+            if re.fullmatch(r"quadro_\d{4}\.png", anterior.name) and anterior.name not in atuais:
+                anterior.unlink()
+
+
 def extrair_quadros(midia, pasta_saida, video_id, intervalo=5.0, max_quadros=12):
     """Extrai quadros em instantes solicitados e descreve suas cores médias RGB."""
     from PIL import Image, ImageStat
@@ -86,7 +93,9 @@ def extrair_quadros(midia, pasta_saida, video_id, intervalo=5.0, max_quadros=12)
     videos = [s for s in info.get("streams", []) if s.get("codec_type") == "video"
               and not s.get("disposition", {}).get("attached_pic")]
     colunas = ["arquivo", "timestamp_segundos", "largura", "altura", "media_r", "media_g", "media_b", "brilho_medio", "sha256"]
+    quadros = pasta_saida / f"{video_id}_quadros"
     if not videos:
+        _limpar_quadros_gerados(quadros)
         return pd.DataFrame(columns=colunas), "sem_video"
     try:
         duracao = float(videos[0].get("duration", ""))
@@ -97,7 +106,6 @@ def extrair_quadros(midia, pasta_saida, video_id, intervalo=5.0, max_quadros=12)
             raise ErroEtapa3("Duração da mídia indisponível para amostragem visual") from erro
     if not math.isfinite(duracao) or duracao <= 0:
         raise ErroEtapa3("Duração da mídia inválida para amostragem visual")
-    quadros = pasta_saida / f"{video_id}_quadros"
     quadros.mkdir(parents=True, exist_ok=True)
     linhas = []
     with tempfile.TemporaryDirectory(prefix=f".{video_id}_quadros_", dir=pasta_saida) as temporario:
@@ -119,9 +127,7 @@ def extrair_quadros(midia, pasta_saida, video_id, intervalo=5.0, max_quadros=12)
         atuais = {Path(linha[0]).name for linha in linhas}
         for imagem in staging.iterdir():
             imagem.replace(quadros / imagem.name)
-        for anterior in quadros.iterdir():
-            if re.fullmatch(r"quadro_\d{4}\.png", anterior.name) and anterior.name not in atuais:
-                anterior.unlink()
+        _limpar_quadros_gerados(quadros, atuais)
     return pd.DataFrame(linhas, columns=colunas), "analisado" if linhas else "sem_quadros"
 
 
