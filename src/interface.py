@@ -29,7 +29,7 @@ def aplicar_estilos():
         --text-muted: #bfa8ae;
         --orange-rgb: 241, 90, 36;
     }
-    
+
     .stApp, [data-testid="stAppViewContainer"] {
         background: radial-gradient(ellipse at 82% 0%, var(--wine-highlight) 0, var(--wine-950) 48rem);
         color: var(--text-primary);
