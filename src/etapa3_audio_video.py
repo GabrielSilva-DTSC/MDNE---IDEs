@@ -3,15 +3,19 @@ from __future__ import annotations
 
 import json
 import hashlib
+import logging
 import math
 import re
 import shutil
 import subprocess
+import tempfile
 import wave
 from pathlib import Path
 from typing import Iterable, Protocol
 
 import pandas as pd
+
+logger = logging.getLogger(__name__)
 
 
 class Transcritor(Protocol):
@@ -85,28 +89,40 @@ def extrair_quadros(midia, pasta_saida, video_id, intervalo=5.0, max_quadros=12)
     if not videos:
         return pd.DataFrame(columns=colunas), "sem_video"
     try:
-        duracao = float(info["format"]["duration"])
-    except (KeyError, ValueError, TypeError) as erro:
-        raise ErroEtapa3("Duração da mídia indisponível para amostragem visual") from erro
+        duracao = float(videos[0].get("duration", ""))
+    except (ValueError, TypeError):
+        try:
+            duracao = float(info["format"]["duration"])
+        except (KeyError, ValueError, TypeError) as erro:
+            raise ErroEtapa3("Duração da mídia indisponível para amostragem visual") from erro
     if not math.isfinite(duracao) or duracao <= 0:
         raise ErroEtapa3("Duração da mídia inválida para amostragem visual")
     quadros = pasta_saida / f"{video_id}_quadros"
     quadros.mkdir(parents=True, exist_ok=True)
     linhas = []
-    for numero in range(min(max_quadros, math.ceil(duracao / intervalo))):
-        instante = numero * intervalo
-        imagem = quadros / f"quadro_{numero:04d}.png"
-        _executar(["ffmpeg", "-v", "error", "-y", "-ss", str(instante), "-i", str(midia),
-                   "-map", f"0:{videos[0]['index']}", "-frames:v", "1", "-threads", "1", str(imagem)])
-        if not imagem.is_file():
-            raise ErroEtapa3(f"FFmpeg não gerou quadro no instante {instante}s")
-        with Image.open(imagem) as original:
-            rgb = original.convert("RGB")
-            r, g, b = ImageStat.Stat(rgb).mean
-            largura, altura = rgb.size
-        linhas.append([imagem.relative_to(pasta_saida).as_posix(), instante, largura, altura,
-                       r, g, b, .299*r + .587*g + .114*b, hashlib.sha256(imagem.read_bytes()).hexdigest()])
-    return pd.DataFrame(linhas, columns=colunas), "analisado"
+    with tempfile.TemporaryDirectory(prefix=f".{video_id}_quadros_", dir=pasta_saida) as temporario:
+        staging = Path(temporario)
+        for numero in range(min(max_quadros, math.ceil(duracao / intervalo))):
+            instante = numero * intervalo
+            imagem = staging / f"quadro_{numero:04d}.png"
+            _executar(["ffmpeg", "-v", "error", "-y", "-ss", str(instante), "-i", str(midia),
+                       "-map", f"0:{videos[0]['index']}", "-frames:v", "1", "-threads", "1", str(imagem)])
+            if not imagem.is_file():
+                logger.warning("FFmpeg não encontrou quadro em %.3fs; instante omitido", instante)
+                continue
+            with Image.open(imagem) as original:
+                rgb = original.convert("RGB")
+                r, g, b = ImageStat.Stat(rgb).mean
+                largura, altura = rgb.size
+            linhas.append([(quadros / imagem.name).relative_to(pasta_saida).as_posix(), instante, largura, altura,
+                           r, g, b, .299*r + .587*g + .114*b, hashlib.sha256(imagem.read_bytes()).hexdigest()])
+        atuais = {Path(linha[0]).name for linha in linhas}
+        for imagem in staging.iterdir():
+            imagem.replace(quadros / imagem.name)
+        for anterior in quadros.iterdir():
+            if re.fullmatch(r"quadro_\d{4}\.png", anterior.name) and anterior.name not in atuais:
+                anterior.unlink()
+    return pd.DataFrame(linhas, columns=colunas), "analisado" if linhas else "sem_quadros"
 
 
 class WhisperTranscritor:
@@ -222,7 +238,7 @@ def executar_etapa3(
             inicio, fim = float(segmento["inicio"]), float(segmento["fim"])
         except (KeyError, TypeError, ValueError) as erro:
             raise ErroEtapa3(f"Timestamps inválidos no segmento {numero}") from erro
-        if not (math.isfinite(inicio) and math.isfinite(fim) and 0 <= inicio < fim <= duracao_audio + .05):
+        if not (math.isfinite(inicio) and math.isfinite(fim) and 0 <= inicio < fim <= duracao_audio):
             raise ErroEtapa3(f"Timestamps fora da duração do áudio no segmento {numero}")
         linhas.append({
             "video_id": video_id,
@@ -253,7 +269,7 @@ def executar_etapa3(
         "transcricao": {"modelo": getattr(transcritor, "modelo_nome", "externo"), "device": getattr(transcritor, "device", None)},
         "metodos_sentimento": sorted(resultado["metodo_sentimento"].dropna().unique().tolist()),
         "visual": {"estado": estado_visual, "arquivo_quadros": arquivo_quadros.name,
-                   "metodo": "quadros a cada 5s, máximo 12; médias RGB e brilho ponderado",
+                   "metodo": "quadros disponíveis do fluxo de vídeo a cada 5s, máximo 12; médias RGB e brilho ponderado",
                    "limitacoes": "Timestamps solicitados ao ffmpeg; sem OCR ou reconhecimento semântico."},
     }
     (pasta_saida / f"{video_id}_manifesto.json").write_text(

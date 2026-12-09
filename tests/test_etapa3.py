@@ -2,6 +2,7 @@
 import tempfile
 import unittest
 import json
+import hashlib
 import subprocess
 import wave
 from pathlib import Path
@@ -10,7 +11,7 @@ from unittest.mock import patch
 import pandas as pd
 
 from src.etapa3_audio_video import (ErroEtapa3, WhisperTranscritor, baixar_video, executar_etapa3,
-                                   extrair_audio, extrair_id_video, segmentar_texto)
+                                   extrair_audio, extrair_id_video, extrair_quadros, segmentar_texto, _info_midia)
 
 
 class FakeTranscritor:
@@ -82,10 +83,14 @@ class TestEtapa3(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             raiz = Path(temp)
             midia = self.gerar_midia(raiz, False)
-            for inicio, fim in [(0, 3), (-1, 1), (1, 1), (float("nan"), 1)]:
+            for inicio, fim in [(0, 3), (0, 2.04), (-1, 1), (1, 1), (float("nan"), 1)]:
                 with self.subTest(inicio=inicio, fim=fim), self.assertRaises(ErroEtapa3):
                     executar_etapa3(midia, video_id="x", nome_video="x", pasta_saida=raiz / "out",
                                     transcritor=FakeTranscritor([{"inicio": inicio, "fim": fim, "texto": "x"}]))
+            resultado = executar_etapa3(midia, video_id="x", nome_video="x", pasta_saida=raiz / "out",
+                                        transcritor=FakeTranscritor([{"inicio": 0, "fim": 2, "texto": "bom"}]),
+                                        usar_modelo_sentimento=False)
+            self.assertEqual(resultado.loc[0, "fim_segundos"], 2)
             for identificador in ("../fora", "/tmp/fora", "..", "a/b"):
                 with self.subTest(id=identificador), self.assertRaises(ValueError):
                     executar_etapa3(midia, video_id=identificador, nome_video="x", pasta_saida=raiz / "out",
@@ -105,6 +110,45 @@ class TestEtapa3(unittest.TestCase):
             carregar.assert_called_once_with("tiny", device="cpu")
             self.assertFalse(carregar.return_value.transcribe.call_args.kwargs["fp16"])
             self.assertEqual(segmentos, [{"inicio": 1., "fim": 2., "texto": "teste"}])
+
+    def test_quadros_reexecucao_e_video_mais_curto_que_audio(self):
+        with tempfile.TemporaryDirectory() as temp:
+            raiz = Path(temp)
+            def criar(nome, cor, segundos):
+                arquivo = raiz / nome
+                subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i",
+                                f"color=c={cor}:s=64x48:r=5:d={segundos}", "-f", "lavfi", "-i",
+                                "sine=frequency=440:duration=6", "-t", "6", "-threads", "1", str(arquivo)],
+                               check=True, capture_output=True)
+                return arquivo
+            longo = criar("longo.mp4", "red", 6)
+            curto = criar("curto.mp4", "blue", 1)
+            saida = raiz / "saida"
+            saida.mkdir()
+            # Entrada válida com vídeo curto deve funcionar mesmo sem arquivos antigos.
+            vazio, estado = extrair_quadros(curto, saida, "novo")
+            self.assertEqual(estado, "analisado")
+            self.assertEqual(vazio.timestamp_segundos.tolist(), [0.])
+            antigos, _ = extrair_quadros(longo, saida, "mesmo")
+            self.assertEqual(antigos.timestamp_segundos.tolist(), [0., 5.])
+            hash_vermelho = antigos.loc[0, "sha256"]
+            novos, _ = extrair_quadros(curto, saida, "mesmo")
+            self.assertEqual(novos.timestamp_segundos.tolist(), [0.])
+            self.assertGreater(novos.loc[0, "media_b"], novos.loc[0, "media_r"])
+            self.assertNotEqual(novos.loc[0, "sha256"], hash_vermelho)
+            self.assertEqual(hashlib.sha256((saida / novos.loc[0, "arquivo"]).read_bytes()).hexdigest(),
+                             novos.loc[0, "sha256"])
+            self.assertFalse((saida / "mesmo_quadros/quadro_0001.png").exists())
+            # Quando ffprobe omite a duração do fluxo, busca até a duração do contêiner;
+            # um instante sem imagem deve ser omitido e jamais usar um PNG anterior.
+            info = _info_midia(curto)
+            next(s for s in info["streams"] if s["codec_type"] == "video").pop("duration", None)
+            extrair_quadros(longo, saida, "fallback")
+            with patch("src.etapa3_audio_video._info_midia", return_value=info), self.assertLogs(level="WARNING"):
+                fallback, _ = extrair_quadros(curto, saida, "fallback")
+            self.assertEqual(fallback.timestamp_segundos.tolist(), [0.])
+            self.assertGreater(fallback.loc[0, "media_b"], fallback.loc[0, "media_r"])
+            self.assertFalse((saida / "fallback_quadros/quadro_0001.png").exists())
 
     def test_download_rejeita_saida_fora_do_destino(self):
         with tempfile.TemporaryDirectory() as temp:
