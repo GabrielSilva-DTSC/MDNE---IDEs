@@ -75,6 +75,8 @@ Saídas: `comentarios_cluster.csv` contém `comentario_id`, `cluster_id`, `statu
 
 Resultado validado em toda a base: **1.958 comentários, oito grupos**, com tamanhos de 284, 179, 224, 288, 271, 157, 382 e 173 para IDs de cluster 0 a 7. Todos os IDs encontraram vetor válido. Foram reaproveitadas 1.942 classificações registradas como `pysentimiento` (996 neutras, 701 positivas e 245 negativas); os outros 16 comentários permanecem sem sentimento. A auditoria conferiu IDs, textos, vídeos e execuções contra as coletas, preservação dos campos de sentimento e reprodução dos dois CSVs por SHA-256.
 
+Na aba **Clusters** da Etapa 2, um gráfico de dispersão mostra a projeção PCA dos embeddings, colorida por cluster. A legenda permite explorar os grupos; ao passar o mouse, aparecem comentário, ID, sentimento e vídeo disponível. A projeção é calculada no corpus completo antes dos filtros, mantendo coordenadas e cores estáveis ao filtrar. O limite de pontos é ajustável, e o painel informa quantos foram exibidos. A PCA apenas aproxima em duas dimensões os agrupamentos ajustados no espaço original.
+
 Metodologia, comandos, exemplos, distribuição por grupo e limites de proveniência: [docs/VALIDACAO_ETAPA2.md](docs/VALIDACAO_ETAPA2.md). Detalhes do processamento linguístico: [docs/ETAPA2.md](docs/ETAPA2.md).
 
 ## Etapa 3 — áudio e vídeo em CPU
@@ -107,6 +109,29 @@ O teste real completo com **Whisper base em CPU e pysentimiento** produziu oito 
 
 Comandos de recorte, testes e observações: [docs/VALIDACAO_ETAPA3.md](docs/VALIDACAO_ETAPA3.md). Contratos e funcionamento: [docs/ETAPA3.md](docs/ETAPA3.md).
 
+### Mapa dos segmentos do vídeo completo — aproximadamente 8min35s
+
+A aba **Mapa semântico / Clusters dos segmentos** da Etapa 3 projeta embeddings do **texto transcrito**, sem análise acústica. Nesta entrega, o mapa foi gerado somente para a versão completa `80dsWdiatrQ`, com 109 segmentos entre 0 e 515,1 segundos; a amostra de 20 segundos não recebeu mapa.
+
+Para reproduzir a geração em CPU, reutilizando a transcrição existente:
+
+```bash
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+  python -m src.analise.segmentos_semanticos \
+  --entrada dados/processados/etapa3/80dsWdiatrQ_segmentos.csv \
+  --clusters 4 --seed 42
+```
+
+O comando usa Sentence Transformers (`paraphrase-multilingual-MiniLM-L12-v2`), K-means nos vetores normalizados e PCA no corpus inteiro. Não retranscreve o áudio nem recalcula sentimentos. O resultado contém 109 vetores de 384 dimensões e quatro grupos exploratórios de **17, 21, 13 e 58 segmentos**. Quatro é uma escolha explícita de parâmetro, sem comprovar quatro tópicos naturais; o padrão da CLI é dois grupos.
+
+Novas saídas na pasta `dados/processados/etapa3/`:
+
+- `80dsWdiatrQ_segmentos_embeddings.npz`: IDs `video_id:segmento`, vetores e modelo.
+- `80dsWdiatrQ_segmentos_clusters.csv`: campos originais, ID, cluster, estado e coordenadas `pca_1`/`pca_2`.
+- `80dsWdiatrQ_segmentos_semantica.json`: origem e SHA-256, modelo, parâmetros e nomes dos artefatos.
+
+O painel prioriza o vídeo completo com mapa válido, permite filtrar sentimentos e clusters e mostra texto e timestamps no hover. Lê coordenadas prontas, sem inferência no carregamento. Confere o hash da origem e associa os pontos por ID; artefatos ausentes, inconsistentes ou desatualizados produzem orientação em vez de um mapa incorreto. A transcrição completa é legada e não registra o modelo de transcrição ou método de sentimento; o novo mapa não elimina essa limitação. Veja [docs/EMBEDDINGS_AUDIO.md](docs/EMBEDDINGS_AUDIO.md).
+
 ## Abrir o painel
 
 Na raiz do projeto, com o ambiente ativado:
@@ -115,7 +140,7 @@ Na raiz do projeto, com o ambiente ativado:
 streamlit run main.py
 ```
 
-Abra `http://localhost:8501`. A navegação lateral reúne as três etapas; as rotas são `/`, `/Etapa_2` e `/Etapa_3`. A Etapa 2 apresenta clusters, tamanhos, sentimentos por grupo e exemplos, associados por ID. A Etapa 3 prioriza resultados com manifesto atual e permite consultar áudio, timestamps, probabilidades e quadros mesmo quando não há fala. Arquivos ausentes, inválidos e filtros vazios apresentam orientação no painel.
+Abra `http://localhost:8501`. A navegação lateral reúne as três etapas; as rotas são `/`, `/Etapa_2` e `/Etapa_3`. A Etapa 2 apresenta dispersão dos clusters, tamanhos, sentimentos por grupo e exemplos, associados por ID. A Etapa 3 prioriza o vídeo completo com mapa semântico válido e permite consultar áudio, timestamps, probabilidades disponíveis e quadros mesmo quando não há fala. Arquivos ausentes, inválidos e filtros vazios apresentam orientação no painel.
 
 A identidade vinho/laranja e as cores de sentimento são compartilhadas. A navegação legada de `pages/` foi removida para evitar conflitos com `st.navigation`. Para implantação no Streamlit Community Cloud, use **Main file path: `main.py`**; alterar esse campo no serviço é uma configuração de implantação separada.
 
@@ -126,7 +151,7 @@ OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
   NUMEXPR_NUM_THREADS=1 python -m pytest -q
 ```
 
-A suíte não baixa modelos nem executa inferência real; testa Etapa 1, associação de IDs, esquema de sentimentos, vetores ausentes/inválidos, extração com FFmpeg em mídia sintética, timestamps, reexecução de quadros e seis cenários de interface. **58 testes e 21 subtestes passaram**. FFmpeg/ffprobe e as dependências de teste precisam estar instalados.
+A suíte não baixa modelos nem executa inferência real; testa Etapa 1, associação de IDs, esquema de sentimentos, vetores ausentes/inválidos, extração com FFmpeg em mídia sintética, timestamps, reexecução de quadros e interface. Os testes dos novos mapas incluem estabilidade de cores/coordenadas sob filtros, origem alterada, artefatos inválidos e reprodução dos grupos a partir dos vetores. **69 testes e 33 subtestes passaram**. FFmpeg/ffprobe e as dependências de teste precisam estar instalados.
 
 A validação real de modelos é separada, usando o comando da amostra acima. O Streamlit também foi conferido no navegador em larguras de 1440 e 390 pixels, com entradas diretas e navegação entre as três etapas. Veja [docs/VALIDACAO_STREAMLIT.md](docs/VALIDACAO_STREAMLIT.md).
 
@@ -135,4 +160,4 @@ A validação real de modelos é separada, usando o comando da amostra acima. O 
 - Os oito clusters são exploratórios, sem rotulação humana ou medição de qualidade semântica. Seus números podem mudar com dados, parâmetros ou bibliotecas. O NPZ registra IDs e modelo, mas não prova independentemente a geração de cada vetor a partir do texto associado.
 - Sentimento e transcrição são estimativas sem avaliação quantitativa por referência humana. O Whisper tiny produziu caracteres sem sentido no final da amostra; base melhorou esse caso, mas ainda apresentou possíveis erros. Erros de transcrição podem afetar o sentimento.
 - As medidas visuais descrevem aparência. Não há OCR, reconhecimento de objetos ou interpretação semântica das cenas; a amostragem limitada não garante cobertura integral do vídeo. Os timestamps são instantes solicitados ao FFmpeg, sujeitos à resolução dos quadros.
-- A validação CPU cobriu a amostra curta. Os arquivos antigos de `80dsWdiatrQ` com 109 segmentos e manifesto Windows foram preservados como legado, sem comprovação de modelo/método; o painel os identifica. O MP4 original foi mantido como fonte reproduzível da amostra.
+- A validação de nova transcrição em CPU cobriu a amostra curta. Os arquivos antigos de `80dsWdiatrQ` com 109 segmentos e manifesto Windows foram preservados como legado, sem comprovação de modelo/método; o painel os identifica. A geração de embeddings textuais cobriu os 109 segmentos da versão completa, sem nova transcrição. O MP4 original foi mantido como fonte reproduzível da amostra.
