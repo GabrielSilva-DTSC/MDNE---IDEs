@@ -21,3 +21,9 @@ Suíte completa após o ajuste de navegação: **58 testes e 21 subtestes aprova
 Os tempos são relativos ao arquivo processado; medidas visuais não são reconhecimento semântico. Resultados legados não comprovam modelo ou método. Sem execução de modelos nem novos processamentos nesta validação.
 
 Revisão pontual das cores: o gráfico de sentimentos da Etapa 3 usa mapa compartilhado com a Etapa 1 e o mapa semântico da Etapa 2. Inspeção do gráfico real legado via AppTest confirmou neutro `#f15a24`, negativo `#e9cbd1` e positivo `#157750`, independentemente da ordem das contagens; ausência de classificação tem cor explícita `#b9a6c8`. A distribuição de clusters é apresentada em tabela, sem cores de sentimento.
+
+## Mapa de clusters — MDNE-MAP-E2
+
+Base `8affe97`: o mapa da aba Clusters reutiliza a PCA calculada antes dos filtros, associa os grupos por ID e exclui vetores não finitos ou nulos. A paleta usa todos os IDs de cluster antes dos filtros; para mais de 12 grupos, as cores se repetem. Os clusters são ajustados no espaço original, e não na projeção.
+
+Nove testes de interface passaram com `HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1` usando `.venv/bin/python -m unittest discover -s tests -p test_streamlit.py -q`. Incluem IDs fora de ordem, rótulos e cores, coordenadas sob filtro, vetores ausentes e inválidos, filtro vazio e limite de 200 de 205 pontos. AppTest com dados reais exibiu oito cores e 1.200 de 1.958 pontos, sem exceções. Inspeção visual no navegador não foi realizada.

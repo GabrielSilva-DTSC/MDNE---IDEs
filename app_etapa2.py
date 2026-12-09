@@ -281,7 +281,7 @@ def carregar_dados(assinatura):
                 ids = arquivo["ids"].astype(str)
                 vetores = np.asarray(arquivo["embeddings"], dtype=np.float32)
                 modelo = str(arquivo["modelo"].item()) if "modelo" in arquivo.files else "Modelo não registrado"
-                if vetores.ndim != 2 or len(ids) != len(vetores) or len(set(ids)) != len(ids):
+                if vetores.ndim != 2 or vetores.shape[1] == 0 or len(ids) != len(vetores) or len(set(ids)) != len(ids):
                     raise ValueError("IDs ou dimensões dos embeddings inválidos")
         except Exception as erro:
             ids, vetores, modelo = None, None, None
@@ -313,6 +313,15 @@ if embeddings is not None:
     validos = indices_csv.notna().to_numpy()
     df_emb = df.loc[validos].reset_index(drop=True)
     E = embeddings[indices_csv[validos].astype(int).to_numpy()]
+    # Os mesmos critérios de validade do agrupamento: finitos e norma não nula.
+    finitos = np.isfinite(E).all(axis=1)
+    nao_nulos = np.any(E != 0, axis=1)
+    mascara_valida = finitos & nao_nulos
+    invalidos = int((~mascara_valida).sum())
+    df_emb = df_emb.loc[mascara_valida].reset_index(drop=True)
+    E = E[mascara_valida]
+    if invalidos:
+        st.warning(f"{invalidos} embedding(s) inválido(s) foram excluídos dos mapas e da busca.")
 else:
     df_emb, E = df.iloc[0:0].copy(), None
 
@@ -394,7 +403,7 @@ def tema_grafico(fig, altura=None):
 
 @st.cache_data(show_spinner="Calculando projeção 2D dos embeddings...")
 def projetar_pca(vetores):
-    x = np.asarray(vetores, dtype=np.float32)
+    x = np.asarray(vetores, dtype=np.float64)
     if len(x) < 2:
         return np.zeros((len(x), 2), dtype=np.float32)
     x = x - x.mean(axis=0, keepdims=True)
@@ -402,7 +411,10 @@ def projetar_pca(vetores):
     cov = (x.T @ x) / max(len(x) - 1, 1)
     valores, vetores_eixos = np.linalg.eigh(cov)
     eixos = vetores_eixos[:, np.argsort(valores)[-2:][::-1]]
-    return x @ eixos
+    coords = x @ eixos
+    if coords.shape[1] < 2:
+        coords = np.pad(coords, ((0, 0), (0, 2 - coords.shape[1])))
+    return coords
 
 with aba_mapa:
     st.subheader("Cada ponto representa um comentário")
@@ -455,7 +467,7 @@ with aba_clusters:
         st.info("Arquivo de clusters ausente. Gere os resultados aprovados da Etapa 2.")
     else:
         try:
-            clusters = pd.read_csv(caminho_cluster, encoding="utf-8-sig", dtype={"comentario_id": str})
+            clusters = pd.read_csv(caminho_cluster, encoding="utf-8-sig", dtype={"comentario_id": str, "cluster_id": str})
             for tabela in (df, clusters):
                 if "comentario_id" not in tabela or tabela["comentario_id"].isna().any() or tabela["comentario_id"].astype(str).str.strip().eq("").any() or tabela["comentario_id"].duplicated().any():
                     raise ValueError("IDs de comentários ausentes ou duplicados")
@@ -464,6 +476,41 @@ with aba_clusters:
             associados = filtrado.merge(clusters[["comentario_id", "cluster_id", "status_cluster"]], on="comentario_id", how="left", validate="one_to_one", indicator=True)
             if (associados["_merge"] != "both").any():
                 st.warning("Há comentários filtrados sem correspondência no arquivo de clusters.")
+            st.markdown("**Mapa dos clusters**")
+            st.caption("A PCA é uma aproximação em duas dimensões calculada antes dos filtros; os clusters foram ajustados no espaço original dos embeddings.")
+            if E is None or len(E) < 2:
+                st.info("São necessários ao menos dois embeddings válidos para exibir o mapa de clusters.")
+            else:
+                pontos = df_emb.copy()
+                coords = projetar_pca(E)
+                pontos["PCA 1"], pontos["PCA 2"] = coords[:, 0], coords[:, 1]
+                pontos = pontos.merge(clusters[["comentario_id", "cluster_id"]], on="comentario_id", how="inner", validate="one_to_one")
+                pontos = pontos.dropna(subset=["cluster_id"])
+                pontos = pontos[pontos["sentimento"].isin(sentimentos_sel)]
+                if texto_filtro.strip():
+                    pontos = pontos[pontos["texto"].str.contains(texto_filtro.strip(), case=False, regex=False, na=False)]
+                total_elegivel = len(pontos)
+                if total_elegivel == 0:
+                    st.info("Nenhum ponto com cluster e embedding válido corresponde aos filtros atuais.")
+                    st.caption("Mostrando 0 de 0 pontos elegíveis.")
+                else:
+                    if total_elegivel > max_pontos:
+                        pontos = pontos.sample(max_pontos, random_state=17)
+                    # A paleta é definida com todos os IDs, não apenas os filtrados.
+                    paleta = ["#FF8B5B", "#77C9B3", "#AFC9FF", "#E7B5F0", "#F6D478", "#FA9EAF", "#A9D887", "#8AD6E5", "#D5B29A", "#BDB6FF", "#F4AA72", "#8BD1C1"]
+                    ids_clusters = sorted(clusters["cluster_id"].dropna().unique())
+                    cores_clusters = {ident: paleta[i % len(paleta)] for i, ident in enumerate(ids_clusters)}
+                    hover = {"comentario_id": True, "texto": True, "sentimento": True,
+                             **({"nome_video": True} if "nome_video" in pontos else {}),
+                             "PCA 1": False, "PCA 2": False}
+                    fig_clusters = px.scatter(pontos, x="PCA 1", y="PCA 2", color="cluster_id",
+                                              color_discrete_map=cores_clusters, category_orders={"cluster_id": ids_clusters},
+                                              labels={"cluster_id": "Cluster"}, hover_data=hover, opacity=0.85,
+                                              title="Projeção PCA por cluster")
+                    fig_clusters.update_traces(marker={"size": 8, "line": {"width": 0.6, "color": "#23040D"}})
+                    tema_grafico(fig_clusters, altura=560)
+                    st.plotly_chart(fig_clusters, width="stretch", key="mapa_clusters")
+                    st.caption(f"Mostrando {len(pontos):,} de {total_elegivel:,} pontos elegíveis.")
             sem = associados[associados["cluster_id"].isna()]
             st.metric("Sem cluster / vetor", len(sem))
             if not sem.empty:
