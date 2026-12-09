@@ -1,6 +1,6 @@
 # MDNE — Qual a Melhor IDE?
 
-Análise de dados não estruturados sobre IDEs a partir de comentários públicos e de áudio/vídeo do YouTube. O projeto reúne três etapas num painel Streamlit:
+Projeto acadêmico demonstrativo de análise de dados não estruturados sobre IDEs, a partir de comentários públicos e de áudio/vídeo do YouTube. O projeto reúne três etapas num painel Streamlit:
 
 | Etapa | Processamento | Painel |
 |---|---|---|
@@ -50,6 +50,12 @@ python etapa1.py
 O coletor aceita seleção de vídeos, limite de registros, inclusão de respostas e orçamento de requisições; consulte `python dados/brutos/bronze.py --help`. Cada execução grava JSON, CSV e manifesto em `dados/brutos/youtube/<execucao>/`. A consolidação utiliza a coleta mais recente com comentários de cada vídeo. Os dados de referência desta entrega estão em `dados/brutos/youtube/20261012T224559_338619Z/`.
 
 A Etapa 1 produz `dados/processados/comentarios_sentimento.csv` e `mencoes_ides.csv`. As análises descrevem a amostra coletada; não constituem um ranking representativo de todos os desenvolvedores.
+
+Na coleta de referência, os 21 vídeos selecionados foram percorridos em 12/10/2026 UTC, com `ordem=time`, limite local zero e `encerramento=api_esgotada` nos JSONs de cada vídeo. Isso descreve a cobertura disponível pela API naquela execução. O painel lê os manifestos associados aos dados e informa quando a cobertura não pode ser verificada.
+
+O comparativo de sentimento é **descritivo**: cada saldo vem acompanhado do número de menções e vídeos, com aviso para um único vídeo. A tabela também apresenta a proporção positiva por menção e a média das proporções nos vídeos em que a IDE aparece, com peso igual por vídeo. A mudança de ordem entre essas medidas não estabelece superioridade. Não se usa sobreposição de intervalos como teste de diferença. Windsurf, por exemplo, tem oito positivas em 12 menções de um vídeo na base versionada.
+
+A reexecução sempre substitui o CSV de menções, inclusive com zero linhas e cabeçalhos completos. Tabelas e figuras específicas de IDE de execuções anteriores são invalidadas; o painel mostra zero menções. A figura legada de intervalos por IDE deixou de ser gerada. Os critérios e regressões estão em [docs/VALIDACAO_ISSUE4.md](docs/VALIDACAO_ISSUE4.md); a checagem em R da [auditoria #4](https://github.com/GabrielSilva-DTSC/MDNE---IDEs/issues/4) é evidência da revisão, sem adicionar inferência à entrega.
 
 ## Etapa 2 — sentimentos e clusters
 
@@ -151,7 +157,7 @@ OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
   NUMEXPR_NUM_THREADS=1 python -m pytest -q
 ```
 
-A suíte não baixa modelos nem executa inferência real; testa Etapa 1, associação de IDs, esquema de sentimentos, vetores ausentes/inválidos, extração com FFmpeg em mídia sintética, timestamps, reexecução de quadros e interface. Os testes dos novos mapas incluem estabilidade de cores/coordenadas sob filtros, origem alterada, artefatos inválidos e reprodução dos grupos a partir dos vetores. **69 testes e 33 subtestes passaram**. FFmpeg/ffprobe e as dependências de teste precisam estar instalados.
+A suíte não baixa modelos nem executa inferência real; testa Etapa 1, associação de IDs, esquema de sentimentos, vetores ausentes/inválidos, extração com FFmpeg em mídia sintética, timestamps, reexecução de quadros e interface. Os testes dos novos mapas incluem estabilidade de cores/coordenadas sob filtros, origem alterada, artefatos inválidos e reprodução dos grupos a partir dos vetores. Na revisão da issue #4, **72 testes e 33 subtestes passaram na suíte completa**, seguidos de **10 regressões direcionadas aprovadas** após o ajuste final para metadados incompletos. FFmpeg/ffprobe e as dependências de teste precisam estar instalados.
 
 A validação real de modelos é separada, usando o comando da amostra acima. O Streamlit também foi conferido no navegador em larguras de 1440 e 390 pixels, com entradas diretas e navegação entre as três etapas. Veja [docs/VALIDACAO_STREAMLIT.md](docs/VALIDACAO_STREAMLIT.md).
 
