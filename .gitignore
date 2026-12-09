@@ -13,3 +13,5 @@ __pycache__/
 
 # Ambiente auxiliar local para provisionar Python compatível.
 .bootstrap/
+# Arquivos temporários de edição do Microsoft Office.
+~$*
