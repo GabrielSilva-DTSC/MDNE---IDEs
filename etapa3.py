@@ -28,13 +28,15 @@ def main():
     parser.add_argument("--nome-video", default="Vídeo selecionado")
     parser.add_argument("--arquivo-videos", type=Path, default=Path("dados/brutos/videos.csv"))
     parser.add_argument("--max-videos", type=int, default=0, help="0 = todos")
-    parser.add_argument("--modelo", default="small", help="Modelo Whisper: tiny, base, small, medium ou large")
+    parser.add_argument("--modelo", default="tiny", help="Modelo Whisper: tiny, base, small, medium ou large")
+    parser.add_argument("--device", choices=["cpu"], default="cpu", help="Dispositivo de inferência (CPU)")
+    parser.add_argument("--sem-modelo-sentimento", action="store_true", help="Usa o léxico de reserva explicitamente")
     parser.add_argument("--idioma", default="pt", help="Código de idioma; use '' para autodetectar")
     parser.add_argument("--saida", type=Path, default=Path("dados/processados/etapa3"))
     args = parser.parse_args()
 
     garantir_pastas()
-    transcritor = WhisperTranscritor(args.modelo)
+    transcritor = WhisperTranscritor(args.modelo, device=args.device)
     idioma = args.idioma.strip() or None
 
     if args.arquivo_video or args.url_video:
@@ -45,7 +47,8 @@ def main():
             parser.error("Informe --arquivo-video ou --url-video")
         video_id = args.video_id or media.stem
         executar_etapa3(media, video_id=video_id, nome_video=args.nome_video,
-                        transcritor=transcritor, pasta_saida=args.saida, idioma=idioma)
+                        transcritor=transcritor, pasta_saida=args.saida, idioma=idioma,
+                        usar_modelo_sentimento=not args.sem_modelo_sentimento)
         logger.info("Etapa 3 concluída para %s", args.nome_video)
         return
 

@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import json
+import hashlib
+import math
 import re
 import shutil
 import subprocess
+import wave
 from pathlib import Path
 from typing import Iterable, Protocol
 
@@ -40,21 +43,78 @@ def verificar_ffmpeg() -> str:
 def extrair_audio(video: Path, destino: Path) -> Path:
     """Extrai um WAV mono de 16 kHz, formato adequado para Whisper."""
     verificar_ffmpeg()
+    if not Path(video).is_file():
+        raise ErroEtapa3(f"Arquivo de mídia não encontrado: {video}")
     destino.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run([
+    _executar([
         "ffmpeg", "-y", "-i", str(video), "-vn", "-ac", "1", "-ar", "16000",
         "-c:a", "pcm_s16le", str(destino),
-    ], check=True, capture_output=True, text=True)
+    ])
     if not destino.exists():
         raise ErroEtapa3("A extração terminou, mas o arquivo de áudio não foi criado.")
     return destino
 
 
+def _executar(comando):
+    try:
+        return subprocess.run(comando, check=True, capture_output=True, text=True)
+    except FileNotFoundError as erro:
+        raise ErroEtapa3(f"Executável não encontrado: {comando[0]}") from erro
+    except subprocess.CalledProcessError as erro:
+        raise ErroEtapa3(f"Falha em {comando[0]}: {erro.stderr.strip()[-1500:]}") from erro
+
+
+def _info_midia(caminho):
+    if not Path(caminho).is_file():
+        raise ErroEtapa3(f"Arquivo de mídia não encontrado: {caminho}")
+    saida = _executar(["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", str(caminho)])
+    try:
+        return json.loads(saida.stdout)
+    except (ValueError, TypeError) as erro:
+        raise ErroEtapa3("ffprobe retornou dados inválidos") from erro
+
+
+def extrair_quadros(midia, pasta_saida, video_id, intervalo=5.0, max_quadros=12):
+    """Extrai quadros em instantes solicitados e descreve suas cores médias RGB."""
+    from PIL import Image, ImageStat
+
+    info = _info_midia(midia)
+    videos = [s for s in info.get("streams", []) if s.get("codec_type") == "video"
+              and not s.get("disposition", {}).get("attached_pic")]
+    colunas = ["arquivo", "timestamp_segundos", "largura", "altura", "media_r", "media_g", "media_b", "brilho_medio", "sha256"]
+    if not videos:
+        return pd.DataFrame(columns=colunas), "sem_video"
+    try:
+        duracao = float(info["format"]["duration"])
+    except (KeyError, ValueError, TypeError) as erro:
+        raise ErroEtapa3("Duração da mídia indisponível para amostragem visual") from erro
+    if not math.isfinite(duracao) or duracao <= 0:
+        raise ErroEtapa3("Duração da mídia inválida para amostragem visual")
+    quadros = pasta_saida / f"{video_id}_quadros"
+    quadros.mkdir(parents=True, exist_ok=True)
+    linhas = []
+    for numero in range(min(max_quadros, math.ceil(duracao / intervalo))):
+        instante = numero * intervalo
+        imagem = quadros / f"quadro_{numero:04d}.png"
+        _executar(["ffmpeg", "-v", "error", "-y", "-ss", str(instante), "-i", str(midia),
+                   "-map", f"0:{videos[0]['index']}", "-frames:v", "1", "-threads", "1", str(imagem)])
+        if not imagem.is_file():
+            raise ErroEtapa3(f"FFmpeg não gerou quadro no instante {instante}s")
+        with Image.open(imagem) as original:
+            rgb = original.convert("RGB")
+            r, g, b = ImageStat.Stat(rgb).mean
+            largura, altura = rgb.size
+        linhas.append([imagem.relative_to(pasta_saida).as_posix(), instante, largura, altura,
+                       r, g, b, .299*r + .587*g + .114*b, hashlib.sha256(imagem.read_bytes()).hexdigest()])
+    return pd.DataFrame(linhas, columns=colunas), "analisado"
+
+
 class WhisperTranscritor:
     """Adaptador opcional; o pacote openai-whisper é carregado sob demanda."""
 
-    def __init__(self, modelo: str = "small"):
+    def __init__(self, modelo: str = "tiny", device: str = "cpu"):
         self.modelo_nome = modelo
+        self.device = device
         self.modelo = None
 
     def transcrever(self, caminho: Path, idioma: str | None = None) -> list[dict]:
@@ -65,18 +125,21 @@ class WhisperTranscritor:
                 "Whisper não está instalado. Execute `python -m pip install openai-whisper`."
             ) from erro
         if self.modelo is None:
-            self.modelo = whisper.load_model(self.modelo_nome)
-        opcoes = {"task": "transcribe", "verbose": False}
+            self.modelo = whisper.load_model(self.modelo_nome, device=self.device)
+        opcoes = {"task": "transcribe", "verbose": False, "fp16": False}
         if idioma:
             opcoes["language"] = idioma
         resultado = self.modelo.transcribe(str(caminho), **opcoes)
         segmentos = []
+        with wave.open(str(caminho), "rb") as wav:
+            duracao = wav.getnframes() / wav.getframerate()
         for item in resultado.get("segments", []):
             texto = str(item.get("text", "")).strip()
-            if texto:
+            inicio, fim = float(item.get("start", 0.0)), float(item.get("end", 0.0))
+            if texto and inicio < duracao:
                 segmentos.append({
-                    "inicio": float(item.get("start", 0.0)),
-                    "fim": float(item.get("end", 0.0)),
+                    "inicio": inicio,
+                    "fim": min(fim, duracao),
                     "texto": texto,
                 })
         return segmentos
@@ -89,20 +152,24 @@ def baixar_video(url: str, destino: Path) -> Path:
     if not executavel:
         raise ErroEtapa3("yt-dlp não encontrado. Instale-o ou forneça um arquivo local.")
     try:
-        subprocess.run([
+        resultado = subprocess.run([
             executavel, "--remote-components", "ejs:github",
+            "--no-playlist", "--print", "after_move:filepath",
             "-f", "best[height<=720]/best",
             "-o", str(destino / "%(id)s.%(ext)s"), url,
-        ], check=True)
+        ], check=True, capture_output=True, text=True)
     except subprocess.CalledProcessError as erro:
         raise ErroEtapa3(
             "O yt-dlp não conseguiu baixar o vídeo. Atualize-o com `python -m pip install -U yt-dlp` "
             "e confirme que o Deno está instalado e disponível no PATH."
         ) from erro
-    encontrados = [p for p in destino.iterdir() if p.is_file()]
-    if not encontrados:
-        raise ErroEtapa3("O vídeo foi solicitado, mas nenhum arquivo foi gravado.")
-    return max(encontrados, key=lambda p: p.stat().st_mtime)
+    linhas = resultado.stdout.strip().splitlines()
+    if len(linhas) != 1:
+        raise ErroEtapa3("yt-dlp não informou exatamente um arquivo final")
+    caminho = Path(linhas[0]).resolve()
+    if not caminho.is_relative_to(destino.resolve()) or not caminho.is_file():
+        raise ErroEtapa3("yt-dlp informou arquivo inexistente ou fora do diretório de destino")
+    return caminho
 
 
 def segmentar_texto(texto: str, segundos_por_segmento: float = 30.0) -> list[dict]:
@@ -115,22 +182,18 @@ def segmentar_texto(texto: str, segundos_por_segmento: float = 30.0) -> list[dic
              "texto": parte} for i, parte in enumerate(partes)]
 
 
-def analisar_sentimentos_segmentos(df: pd.DataFrame) -> pd.DataFrame:
-    """Classifica segmentos com o léxico existente, sem carregar outro modelo grande."""
+def analisar_sentimentos_segmentos(df: pd.DataFrame, usar_modelo: bool = True) -> pd.DataFrame:
+    """Preserva as probabilidades e o método efetivamente usado pelo analisador."""
     resultado = df.copy()
+    campos = ["sentimento", "p_pos", "p_neu", "p_neg", "score", "metodo_sentimento"]
     if resultado.empty:
-        resultado["sentimento"] = pd.Series(dtype="object")
-        resultado["score"] = pd.Series(dtype="float64")
+        for campo in campos:
+            resultado[campo] = pd.Series(dtype="object" if campo in ("sentimento", "metodo_sentimento") else "float64")
         return resultado
     from src.modelagem.sentimentos import AnalisadorSentimento
-    dados = resultado[["texto"]].rename(columns={"texto": "texto"}).copy()
-    dados["comentario_id"] = [f"segmento-{i}" for i in range(len(dados))]
-    dados = dados[dados["texto"].str.strip() != ""].copy()
-    dados = AnalisadorSentimento(True).aplicar(dados, "texto")
-    mapa = dict(zip(dados["comentario_id"], dados[["sentimento", "score"]].itertuples(index=False, name=None)))
-    ids = [f"segmento-{i}" for i in range(len(resultado))]
-    resultado["sentimento"] = [mapa.get(i, ("indefinido", 0.0))[0] for i in ids]
-    resultado["score"] = [mapa.get(i, ("indefinido", 0.0))[1] for i in ids]
+    dados = AnalisadorSentimento(usar_modelo).aplicar(resultado[["texto"]].copy(), "texto")
+    for campo in campos:
+        resultado[campo] = dados[campo]
     return resultado
 
 
@@ -142,20 +205,31 @@ def executar_etapa3(
     transcritor: Transcritor,
     pasta_saida: Path,
     idioma: str | None = None,
+    usar_modelo_sentimento: bool = True,
 ) -> pd.DataFrame:
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", video_id) or len(video_id) > 100:
+        raise ValueError("video_id deve conter apenas letras, números, hífen e sublinhado")
     pasta_saida.mkdir(parents=True, exist_ok=True)
     caminho_midia = Path(caminho_midia)
     audio = pasta_saida / f"{video_id}.wav"
     extrair_audio(caminho_midia, audio)
+    with wave.open(str(audio), "rb") as wav:
+        duracao_audio = wav.getnframes() / wav.getframerate()
     segmentos = transcritor.transcrever(audio, idioma)
     linhas = []
     for numero, segmento in enumerate(segmentos, start=1):
+        try:
+            inicio, fim = float(segmento["inicio"]), float(segmento["fim"])
+        except (KeyError, TypeError, ValueError) as erro:
+            raise ErroEtapa3(f"Timestamps inválidos no segmento {numero}") from erro
+        if not (math.isfinite(inicio) and math.isfinite(fim) and 0 <= inicio < fim <= duracao_audio + .05):
+            raise ErroEtapa3(f"Timestamps fora da duração do áudio no segmento {numero}")
         linhas.append({
             "video_id": video_id,
             "nome_video": nome_video,
             "segmento": numero,
-            "inicio_segundos": segmento["inicio"],
-            "fim_segundos": segmento["fim"],
+            "inicio_segundos": inicio,
+            "fim_segundos": fim,
             "texto": segmento["texto"],
         })
     resultado = pd.DataFrame(linhas)
@@ -163,16 +237,24 @@ def executar_etapa3(
         resultado = pd.DataFrame(columns=[
             "video_id", "nome_video", "segmento", "inicio_segundos", "fim_segundos", "texto"
         ])
-    resultado = analisar_sentimentos_segmentos(resultado)
+    resultado = analisar_sentimentos_segmentos(resultado, usar_modelo_sentimento)
     destino = pasta_saida / f"{video_id}_segmentos.csv"
     resultado.to_csv(destino, index=False, encoding="utf-8-sig")
+    quadros, estado_visual = extrair_quadros(caminho_midia, pasta_saida, video_id)
+    arquivo_quadros = pasta_saida / f"{video_id}_quadros.csv"
+    quadros.to_csv(arquivo_quadros, index=False, encoding="utf-8-sig")
     manifest = {
         "video_id": video_id,
         "nome_video": nome_video,
-        "arquivo_audio": str(audio),
-        "arquivo_segmentos": str(destino),
+        "arquivo_audio": audio.name,
+        "arquivo_segmentos": destino.name,
         "segmentos": len(resultado),
         "idioma": idioma,
+        "transcricao": {"modelo": getattr(transcritor, "modelo_nome", "externo"), "device": getattr(transcritor, "device", None)},
+        "metodos_sentimento": sorted(resultado["metodo_sentimento"].dropna().unique().tolist()),
+        "visual": {"estado": estado_visual, "arquivo_quadros": arquivo_quadros.name,
+                   "metodo": "quadros a cada 5s, máximo 12; médias RGB e brilho ponderado",
+                   "limitacoes": "Timestamps solicitados ao ffmpeg; sem OCR ou reconhecimento semântico."},
     }
     (pasta_saida / f"{video_id}_manifesto.json").write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"

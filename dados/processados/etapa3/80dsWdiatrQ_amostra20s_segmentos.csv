@@ -1,0 +1,9 @@
+﻿video_id,nome_video,segmento,inicio_segundos,fim_segundos,texto,sentimento,p_pos,p_neu,p_neg,score,metodo_sentimento
+80dsWdiatrQ_amostra20s,Amostra 20s,1,0.0,4.04,"do Avatar, trabalho na gringa, criou conteúdo aqui pro YouTube e também no Instagram,",neutro,0.04147839546203613,0.9336498975753784,0.0248717088252306,0.016606686636805534,pysentimiento
+80dsWdiatrQ_amostra20s,Amostra 20s,2,4.04,7.92,"inclusive esse vídeo foi ideia de um dos meus seguidores, então se você quiser dar uma dica",neutro,0.09369577467441559,0.8763231039047241,0.029981210827827454,0.06371456384658813,pysentimiento
+80dsWdiatrQ_amostra20s,Amostra 20s,3,7.92,11.88,"de algum vídeo que eu possa fazer aqui que você tem interesse, me segue lá no insta e",neutro,0.03636963292956352,0.9301194548606873,0.03351090848445892,0.002858724445104599,pysentimiento
+80dsWdiatrQ_amostra20s,Amostra 20s,4,11.88,12.88,vamos trocar um papo.,neutro,0.02598251774907112,0.9523176550865173,0.02169983834028244,0.004282679408788681,pysentimiento
+80dsWdiatrQ_amostra20s,Amostra 20s,5,12.88,13.88,Então vamos lá.,neutro,0.050337739288806915,0.9339934587478638,0.015668900683522224,0.03466883860528469,pysentimiento
+80dsWdiatrQ_amostra20s,Amostra 20s,6,13.88,15.44,Quais são as melhores DS?,neutro,0.1938704401254654,0.7890782356262207,0.0170513316988945,0.1768191084265709,pysentimiento
+80dsWdiatrQ_amostra20s,Amostra 20s,7,15.44,19.76,"Eu fiz uma tier list aqui, desde o Goat, Bom, Os Able ou Ruin e aqui interrogação aqui",neutro,0.014388162642717361,0.9583669304847717,0.02724483236670494,-0.01285666972398758,pysentimiento
+80dsWdiatrQ_amostra20s,Amostra 20s,8,19.76,20.015625,ali,neutro,0.1263629049062729,0.8078662157058716,0.06577078998088837,0.06059211492538452,pysentimiento
