@@ -18,8 +18,10 @@ def _ids_unicos(valores, origem):
 
 def clusterizar(comentarios, ids, embeddings, n_clusters=8, seed=42):
     """Retorna comentários e exemplos próximos ao centroide; sentimento não entra no modelo."""
-    if "comentario_id" not in comentarios:
-        raise ValueError("CSV: falta comentario_id")
+    obrigatorias = {"comentario_id", "sentimento", "p_pos", "p_neu", "p_neg", "score", "metodo_sentimento"}
+    ausentes = obrigatorias - set(comentarios.columns)
+    if ausentes:
+        raise ValueError(f"CSV: colunas ausentes: {', '.join(sorted(ausentes))}")
     tabela = comentarios.copy().reset_index(drop=True)
     tabela["comentario_id"] = _ids_unicos(tabela["comentario_id"], "CSV")
     ids = _ids_unicos(ids, "NPZ")

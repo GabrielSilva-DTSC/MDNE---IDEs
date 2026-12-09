@@ -9,7 +9,12 @@ from src.modelagem.clusterizacao import clusterizar
 class TestClusterizacao(unittest.TestCase):
     def setUp(self):
         self.df = pd.DataFrame({"comentario_id": ["a", "b", "c", "d", "e"],
-                                "sentimento": ["positivo", "negativo", "neutro", "positivo", None]})
+                                "sentimento": ["positivo", "negativo", "neutro", None, None],
+                                "p_pos": [.8, .1, .1, None, None],
+                                "p_neu": [.1, .1, .8, None, None],
+                                "p_neg": [.1, .8, .1, None, None],
+                                "score": [.7, -.7, 0., None, None],
+                                "metodo_sentimento": ["modelo", "modelo", "modelo", None, None]})
         self.ids = np.array(["a", "b", "c", "d"])
         self.vetores = np.array([[1., 0.], [.99, .01], [0., 1.], [.01, .99]])
 
@@ -53,6 +58,28 @@ class TestClusterizacao(unittest.TestCase):
             self.executar(vetores=self.vetores[:3])
         with self.assertRaises(ValueError):
             self.executar(vetores=np.ones((4, 2)))
+
+    def test_colunas_de_sentimento_ausentes_sao_identificadas(self):
+        campos = ["sentimento", "p_pos", "p_neu", "p_neg", "score", "metodo_sentimento"]
+        for campo in campos:
+            with self.subTest(campo=campo), self.assertRaisesRegex(ValueError, campo):
+                self.executar(df=self.df.drop(columns=[campo]))
+        with self.assertRaises(ValueError) as erro:
+            self.executar(df=self.df[["comentario_id"]])
+        for campo in campos:
+            self.assertIn(campo, str(erro.exception))
+
+    def test_sentimento_preservado_por_id_inclusive_nao_classificados(self):
+        campos = ["sentimento", "p_pos", "p_neu", "p_neg", "score", "metodo_sentimento"]
+        entrada = self.df.iloc[::-1]
+        resultado, _ = self.executar(df=entrada, ids=self.ids[::-1], vetores=self.vetores[::-1])
+        pd.testing.assert_frame_equal(entrada.set_index("comentario_id")[campos].sort_index(),
+                                      resultado.set_index("comentario_id")[campos].sort_index(),
+                                      check_index_type=False)
+        linha = resultado.set_index("comentario_id").loc["d"]
+        self.assertEqual(linha["status_cluster"], "agrupado")
+        self.assertTrue(pd.notna(linha["cluster_id"]))
+        self.assertTrue(linha[campos].isna().all())
 
 
 if __name__ == "__main__":
