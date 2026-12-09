@@ -509,6 +509,10 @@ with aba_clusters:
                                               title="Projeção PCA por cluster")
                     fig_clusters.update_traces(marker={"size": 8, "line": {"width": 0.6, "color": "#23040D"}})
                     tema_grafico(fig_clusters, altura=560)
+                    fig_clusters.update_layout(
+                        height=620, margin=dict(l=58, r=34, t=76, b=130),
+                        legend=dict(y=-0.22, yanchor="top"),
+                    )
                     st.plotly_chart(fig_clusters, width="stretch", key="mapa_clusters")
                     st.caption(f"Mostrando {len(pontos):,} de {total_elegivel:,} pontos elegíveis.")
             sem = associados[associados["cluster_id"].isna()]

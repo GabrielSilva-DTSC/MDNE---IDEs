@@ -1,6 +1,7 @@
 """Testes de interface com arquivos temporários, sem tocar dados do projeto."""
 import json
 import base64
+import hashlib
 from dataclasses import replace
 from unittest.mock import patch
 import shutil
@@ -152,6 +153,119 @@ class InterfaceTest(unittest.TestCase):
         at.multiselect[0].set_value([]).run()
         self.assertFalse(at.exception, [e.message for e in at.exception])
         self.assertTrue(any('Nenhum segmento corresponde' in x.value for x in at.info))
+
+    def criar_mapa_e3(self):
+        fonte = pd.DataFrame([
+            {'video_id': 'v', 'segmento': 1, 'inicio_segundos': 0, 'fim_segundos': 2, 'texto': 'alfa', 'sentimento': 'positivo', 'score': 0.5},
+            {'video_id': 'v', 'segmento': 2, 'inicio_segundos': 2, 'fim_segundos': 5, 'texto': 'beta', 'sentimento': 'negativo', 'score': -0.5},
+            {'video_id': 'v', 'segmento': 3, 'inicio_segundos': 5, 'fim_segundos': 9, 'texto': 'gama', 'sentimento': 'positivo', 'score': 0.1},
+        ])
+        caminho = self.e3 / 'v_segmentos.csv'
+        fonte.to_csv(caminho, index=False)
+        mapa = fonte.iloc[[2, 0, 1]].copy()
+        mapa['segmento_id'] = ['v:3', 'v:1', 'v:2']
+        mapa['cluster_id'] = [1, 0, 1]
+        mapa['status_cluster'] = 'agrupado'
+        mapa['pca_1'] = [3.0, 1.0, 2.0]
+        mapa['pca_2'] = [-3.0, -1.0, -2.0]
+        mapa.to_csv(self.e3 / 'v_segmentos_clusters.csv', index=False)
+        meta = {'origem_csv': caminho.name, 'origem_sha256': hashlib.sha256(caminho.read_bytes()).hexdigest(),
+                'arquivo_clusters': 'v_segmentos_clusters.csv', 'modelo_embedding': 'modelo-teste', 'seed': 42,
+                'clusters': 2, 'quantidade_segmentos': 3, 'status': 'ok', 'limitacoes': 'exploratório'}
+        (self.e3 / 'v_segmentos_semantica.json').write_text(json.dumps(meta), encoding='utf-8')
+        # Um manifesto atual de outra versão não deve superar o mapa válido.
+        (self.e3 / 'a_manifesto.json').write_text(json.dumps({'transcricao': {'modelo': 'base'}, 'visual': {}, 'arquivo_segmentos': 'a_segmentos.csv'}))
+        pd.DataFrame([{'inicio_segundos': 0, 'fim_segundos': 20, 'texto': 'amostra', 'sentimento': 'neutro'}]).to_csv(self.e3 / 'a_segmentos.csv', index=False)
+        return caminho, mapa, meta
+
+    def test_e3_mapa_ids_filtros_cores_e_prioridade(self):
+        self.criar_mapa_e3()
+        at = self.app('app_etapa3.py')
+        self.assertEqual(next(s for s in at.selectbox if s.label == 'Arquivo processado').value, 'v')
+        self.assertTrue(any('modelo de transcrição e método de sentimento não registrados' in x.value for x in at.warning))
+
+        def pontos():
+            fig = next(json.loads(e.proto.spec) for e in at.get('plotly_chart')
+                       if json.loads(e.proto.spec).get('layout', {}).get('title', {}).get('text') == 'Projeção PCA dos segmentos por cluster')
+            saida = {}
+            for trace in fig['data']:
+                def valores(v):
+                    return np.frombuffer(base64.b64decode(v['bdata']), dtype=np.dtype(v['dtype'])).tolist() if isinstance(v, dict) else v
+                for x, y, dados in zip(valores(trace['x']), valores(trace['y']), trace['customdata']):
+                    saida[dados[0]] = (trace['name'], trace['marker']['color'], x, y, dados)
+            return saida
+
+        antes = pontos()
+        self.assertEqual(set(antes), {'v:1', 'v:2', 'v:3'})
+        self.assertEqual(antes['v:1'][0:4], ('0', '#FF8B5B', 1.0, -1.0))
+        self.assertEqual(antes['v:2'][0:4], ('1', '#77C9B3', 2.0, -2.0))
+        self.assertEqual(antes['v:1'][4][1:], [0, 2, 'alfa', 'positivo'])
+        self.assertTrue(any('3 de 3 segmentos agrupados' in c.value for c in at.caption))
+        next(w for w in at.multiselect if w.label == 'Sentimentos').set_value(['positivo']).run()
+        self.assertFalse(at.exception, [e.message for e in at.exception])
+        depois = pontos()
+        self.assertEqual(set(depois), {'v:1', 'v:3'})
+        for ident in depois:
+            self.assertEqual(depois[ident], antes[ident])
+        next(w for w in at.multiselect if w.label == 'Clusters dos segmentos').set_value(['1']).run()
+        self.assertEqual(set(pontos()), {'v:3'})
+        self.assertEqual(pontos()['v:3'], antes['v:3'])
+        next(w for w in at.multiselect if w.label == 'Clusters dos segmentos').set_value([]).run()
+        self.assertTrue(any('Nenhum segmento agrupado' in x.value for x in at.info))
+        next(w for w in at.selectbox if w.label == 'Arquivo processado').select('a').run()
+        self.assertFalse(at.exception, [e.message for e in at.exception])
+        self.assertTrue(any('apenas para a versão completa' in x.value for x in at.info))
+        self.assertFalse(any(json.loads(e.proto.spec).get('layout', {}).get('title', {}).get('text') == 'Projeção PCA dos segmentos por cluster' for e in at.get('plotly_chart')))
+
+    def test_e3_mapa_rejeita_fonte_e_artefatos_invalidos(self):
+        origem, mapa, meta = self.criar_mapa_e3()
+        cluster = self.e3 / 'v_segmentos_clusters.csv'
+        manifesto = self.e3 / 'v_segmentos_semantica.json'
+
+        def verificar(motivo):
+            at = self.app('app_etapa3.py')
+            next(w for w in at.selectbox if w.label == 'Arquivo processado').select('v').run()
+            self.assertFalse(at.exception, [e.message for e in at.exception])
+            self.assertTrue(any(motivo in x.value for x in at.info), [x.value for x in at.info])
+            self.assertFalse(any(json.loads(e.proto.spec).get('layout', {}).get('title', {}).get('text') == 'Projeção PCA dos segmentos por cluster' for e in at.get('plotly_chart')))
+            self.assertTrue(any(d.value.shape[0] == 3 for d in at.dataframe))
+
+        original = origem.read_bytes()
+        origem.write_bytes(original + b'\n')
+        verificar('hash da origem alterado')
+        origem.write_bytes(original)
+        for campo, valor, motivo in [('origem_csv', '../fora.csv', 'origem do mapa'), ('arquivo_clusters', '../fora.csv', 'caminho do arquivo'), ('status', 'erro', 'processamento incompleto')]:
+            with self.subTest(campo=campo):
+                manifesto.write_text(json.dumps({**meta, campo: valor}))
+                verificar(motivo)
+        manifesto.unlink()
+        verificar('artefatos do mapa ausentes')
+        manifesto.write_text(json.dumps(meta))
+        for tipo in ('duplicado', 'ausente', 'coordenada', 'cluster'):
+            with self.subTest(tipo=tipo):
+                invalido = mapa.copy()
+                if tipo == 'duplicado':
+                    invalido.loc[invalido.index[0], 'segmento_id'] = 'v:1'
+                elif tipo == 'ausente':
+                    invalido.loc[invalido.index[0], 'segmento_id'] = 'v:99'
+                elif tipo == 'coordenada':
+                    invalido.loc[invalido.index[0], 'pca_1'] = float('inf')
+                else:
+                    invalido.loc[invalido.index[0], 'cluster_id'] = 8
+                invalido.to_csv(cluster, index=False)
+                verificar({'duplicado': 'duplicados', 'ausente': 'não correspondem', 'coordenada': 'coordenadas', 'cluster': 'cluster inválidos'}[tipo])
+        cluster.unlink()
+        verificar('artefatos do mapa ausentes')
+
+    def test_e3_mapa_fonte_ausente_nao_quebra_pagina(self):
+        origem, _, _ = self.criar_mapa_e3()
+        (self.e3 / 'v_manifesto.json').write_text('{}')
+        origem.unlink()
+        at = self.app('app_etapa3.py')
+        next(w for w in at.selectbox if w.label == 'Arquivo processado').select('v').run()
+        self.assertFalse(at.exception, [e.message for e in at.exception])
+        self.assertTrue(any('origem do mapa' in x.value for x in at.info))
+        self.assertTrue(any('Nenhum segmento disponível' in x.value for x in at.info))
 
 
 class NavegacaoRealTest(unittest.TestCase):
